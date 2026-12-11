@@ -9,7 +9,7 @@ const router = express.Router();
 
 // POST /api/users/register
 router.post('/register', async (req, res) => {
-  const { phone, password, teamName } = req.body;
+  const { phone, password, teamName, name } = req.body;
 
   if (!phone || !password) {
     return res.status(400).json({ message: 'Phone and password are required' });
@@ -29,7 +29,8 @@ router.post('/register', async (req, res) => {
     const lastUser = await User.findOne({ registrationNumber: { $exists: true } }).sort({ registrationNumber: -1 });
     const registrationNumber = lastUser ? lastUser.registrationNumber + 1 : 1001;
 
-    const user = await User.create({ phone, password, teamName, registrationNumber });
+    const cleanName = name ? String(name).trim() : '';
+    const user = await User.create({ phone, password, name: cleanName, teamName, registrationNumber });
 
     // Create initial independent Team record if teamName was provided during registration
     if (teamName && String(teamName).trim()) {
@@ -50,6 +51,7 @@ router.post('/register', async (req, res) => {
 
     res.status(201).json({
       _id: user._id,
+      name: user.name || '',
       phone: user.phone,
       teamName: user.teamName,
       registrationNumber: user.registrationNumber,
@@ -83,6 +85,7 @@ router.post('/login', async (req, res) => {
 
     res.json({
       _id: user._id,
+      name: user.name || '',
       phone: user.phone,
       teamName: user.teamName,
       registrationNumber: user.registrationNumber,
@@ -142,6 +145,7 @@ router.post('/reset-password', async (req, res) => {
       message: 'Password reset successfully! Logging you in...',
       user: {
         _id: user._id,
+        name: user.name || '',
         phone: user.phone,
         teamName: user.teamName,
         registrationNumber: user.registrationNumber,
@@ -192,6 +196,7 @@ router.get('/profile', userProtect, async (req, res) => {
 router.get('/me', userProtect, async (req, res) => {
   res.json({
     _id: req.user._id,
+    name: req.user.name || '',
     phone: req.user.phone,
     teamName: req.user.teamName,
     teamLogo: req.user.teamLogo || '',
@@ -202,10 +207,14 @@ router.get('/me', userProtect, async (req, res) => {
 
 // PUT /api/users/profile — Update team details and drops
 router.put('/profile', userProtect, async (req, res) => {
-  const { teamName, teamLogo, whatsappNumber, erangelDrop, rondoDrop, miramarDrop } = req.body;
+  const { name, teamName, teamLogo, whatsappNumber, erangelDrop, rondoDrop, miramarDrop } = req.body;
 
   try {
     const updateData = {};
+
+    if (name !== undefined) {
+      updateData.name = String(name || '').trim();
+    }
 
     if (teamName !== undefined) {
       if (!teamName.trim()) {

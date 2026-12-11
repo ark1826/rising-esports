@@ -29,7 +29,24 @@ function Navbar() {
   const [loadingNotifs, setLoadingNotifs] = useState(false)
   const navigate = useNavigate()
 
-  const userInfo = JSON.parse(localStorage.getItem('userInfo') || 'null')
+  const readStoredUser = useCallback(() => {
+    try {
+      return JSON.parse(localStorage.getItem('userInfo') || 'null')
+    } catch {
+      return null
+    }
+  }, [])
+  const [userInfo, setUserInfo] = useState(readStoredUser)
+
+  useEffect(() => {
+    const syncUser = () => setUserInfo(readStoredUser())
+    window.addEventListener('storage', syncUser)
+    window.addEventListener('userInfoUpdated', syncUser)
+    return () => {
+      window.removeEventListener('storage', syncUser)
+      window.removeEventListener('userInfoUpdated', syncUser)
+    }
+  }, [readStoredUser])
 
   const toggleMenu = () => {
     setIsOpen(!isOpen)
@@ -136,13 +153,15 @@ function Navbar() {
 
   const handleUserLogout = () => {
     localStorage.removeItem('userInfo')
+    setUserInfo(null)
+    window.dispatchEvent(new Event('userInfoUpdated'))
     closeMenu()
     navigate('/')
   }
 
   // Calculate user initials from real logged in user data
   const getInitials = () => {
-    const name = userInfo?.teamName || userInfo?.name || userInfo?.username || ''
+    const name = userInfo?.name || userInfo?.username || userInfo?.teamName || ''
     if (name) {
       const parts = name.trim().split(/\s+/)
       if (parts.length >= 2) {
@@ -197,7 +216,7 @@ function Navbar() {
               {getInitials()}
             </div>
             <div className="mobile-drawer-user-info">
-              <strong>{userInfo.teamName || 'Player Profile'}</strong>
+              <strong>{userInfo.name || userInfo.teamName || 'Player Profile'}</strong>
               <span>{userInfo.registrationNumber ? `#${userInfo.registrationNumber}` : (userInfo.phone || 'Verified Member')}</span>
             </div>
           </div>
@@ -606,7 +625,7 @@ function Navbar() {
             <div
               className="navbar-avatar-circle"
               onClick={() => navigate(userInfo ? '/profile' : '/user/login')}
-              title={userInfo ? (userInfo.teamName || userInfo.name || 'My Profile') : 'Login / Register'}
+              title={userInfo ? (userInfo.name || userInfo.teamName || 'My Profile') : 'Login / Register'}
               role="button"
               tabIndex={0}
               aria-label={userInfo ? "User Profile" : "Login"}

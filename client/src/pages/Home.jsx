@@ -132,13 +132,25 @@ export default function Home() {
   const [showWithdrawalSuccessModal, setShowWithdrawalSuccessModal] = useState(false);
   const [withdrawalSuccessData, setWithdrawalSuccessData] = useState(null);
 
-  const userInfo = useMemo(() => {
+  const readStoredUser = useCallback(() => {
     try {
       return JSON.parse(localStorage.getItem('userInfo') || 'null');
     } catch {
       return null;
     }
   }, []);
+
+  const [userInfo, setUserInfo] = useState(readStoredUser);
+
+  useEffect(() => {
+    const syncUser = () => setUserInfo(readStoredUser());
+    window.addEventListener('storage', syncUser);
+    window.addEventListener('userInfoUpdated', syncUser);
+    return () => {
+      window.removeEventListener('storage', syncUser);
+      window.removeEventListener('userInfoUpdated', syncUser);
+    };
+  }, [readStoredUser]);
 
   // Fetch announcements & slots on mount
   useEffect(() => {
@@ -186,11 +198,12 @@ export default function Home() {
     };
   }, []);
 
-  // 3. Fetch live wallet balance if user is logged in
+  // 3. Fetch live wallet balance and sync user display name if user is logged in
   useEffect(() => {
-    if (userInfo && userInfo.token) {
+    const token = userInfo?.token;
+    if (token) {
       axios.get(`${API_URL}/api/wallet/balance`, {
-        headers: { Authorization: `Bearer ${userInfo.token}` },
+        headers: { Authorization: `Bearer ${token}` },
       })
         .then((res) => {
           if (typeof res.data?.balance === 'number') {
@@ -202,10 +215,40 @@ export default function Home() {
         .catch(() => {
           setWalletBalance(0.0);
         });
+
+      axios.get(`${API_URL}/api/users/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => {
+          const me = res.data;
+          if (!me) return;
+          setUserInfo((prev) => {
+            if (!prev) return prev;
+            const nextName = me.name ?? prev.name ?? '';
+            const nextTeam = me.teamName ?? prev.teamName ?? '';
+            const nextReg = me.registrationNumber ?? prev.registrationNumber ?? null;
+            if (prev.name === nextName && prev.teamName === nextTeam && prev.registrationNumber === nextReg) {
+              return prev;
+            }
+            const merged = {
+              ...prev,
+              name: nextName,
+              teamName: nextTeam,
+              registrationNumber: nextReg,
+            };
+            try {
+              localStorage.setItem('userInfo', JSON.stringify(merged));
+            } catch {
+              // ignore storage error
+            }
+            return merged;
+          });
+        })
+        .catch(() => { });
     } else {
       setWalletBalance(0.0);
     }
-  }, [userInfo]);
+  }, [userInfo?.token]);
 
   // Handler for Add Money button
   const handleAddMoneyClick = () => {
@@ -342,6 +385,12 @@ export default function Home() {
 
   // Formatted balance split
   const balanceParts = Number(walletBalance || 0).toFixed(2).split('.');
+  const displayUserName = (
+    userInfo?.name ||
+    userInfo?.username ||
+    userInfo?.teamName ||
+    (userInfo?.phone ? `Player ${String(userInfo.phone).slice(-4)}` : '')
+  ).trim();
 
   return (
     <div className="home-page-wrapper fade-in">
@@ -352,9 +401,11 @@ export default function Home() {
             <User size={19} />
           </div>
           <div>
-            <div className="home-welcome-sub">Welcome Back,</div>
+            <div className="home-welcome-sub">
+              {displayUserName ? 'Welcome Back,' : 'Welcome,'}
+            </div>
             <div className="home-welcome-name">
-              {userInfo?.name || userInfo?.username || 'Arun Katiyar'}
+              {displayUserName || 'Player'}
             </div>
           </div>
         </div>

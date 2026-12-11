@@ -52,6 +52,7 @@ function DropLocationField({ mapName, badgeClass, value, onChange }) {
 function Profile() {
   const [activeTab, setActiveTab] = useState('details'); // 'details' | 'transactions' | 'logout'
   const [profileData, setProfileData] = useState({
+    name: '',
     teamName: '',
     phone: '',
     teamLogo: '',
@@ -125,6 +126,7 @@ function Profile() {
 
       setProfileData((prev) => ({
         ...prev,
+        name: data.name || '',
         teamName: data.teamName || '',
         phone: data.phone || '',
         teamLogo: data.teamLogo || '',
@@ -135,6 +137,19 @@ function Profile() {
         walletBalance: currentBalance,
         registrationNumber: data.registrationNumber || '',
       }));
+      if (currentUsr && (currentUsr.name !== (data.name || '') || currentUsr.teamName !== (data.teamName || ''))) {
+        try {
+          localStorage.setItem('userInfo', JSON.stringify({
+            ...currentUsr,
+            name: data.name || '',
+            teamName: data.teamName || currentUsr.teamName || '',
+            registrationNumber: data.registrationNumber || currentUsr.registrationNumber,
+          }));
+          window.dispatchEvent(new Event('userInfoUpdated'));
+        } catch {
+          // ignore storage sync errors
+        }
+      }
       setLogoPreview(data.teamLogo || '');
       setTransactions(txnsRes.data || []);
       setTeams(Array.isArray(teamsRes.data) ? teamsRes.data : []);
@@ -318,6 +333,7 @@ function Profile() {
       return;
     }
 
+    const nameTrimmed = (profileData.name || '').trim();
     const teamNameTrimmed = (profileData.teamName || '').trim();
     if (!teamNameTrimmed) {
       setNotification({ type: 'error', message: 'Team name cannot be empty' });
@@ -348,6 +364,7 @@ function Profile() {
       const { data } = await axios.put(
         `${API_URL}/api/users/profile`,
         {
+          name: nameTrimmed,
           teamName: teamNameTrimmed,
           teamLogo: profileData.teamLogo || '',
           whatsappNumber: waRaw,
@@ -360,13 +377,16 @@ function Profile() {
 
       const updatedUserInfo = {
         ...currentUsr,
+        name: data.user?.name ?? nameTrimmed,
         teamName: data.user?.teamName || teamNameTrimmed,
       };
       localStorage.setItem('userInfo', JSON.stringify(updatedUserInfo));
+      window.dispatchEvent(new Event('userInfoUpdated'));
 
       if (data.user) {
         setProfileData(prev => ({
           ...prev,
+          name: data.user.name ?? prev.name,
           teamName: data.user.teamName ?? prev.teamName,
           teamLogo: data.user.teamLogo ?? prev.teamLogo,
           whatsappNumber: data.user.whatsappNumber ?? prev.whatsappNumber,
@@ -638,7 +658,7 @@ function Profile() {
 
           <div className="profile-header-info">
             <div className="profile-team-title-row">
-              <h1>{profileData.teamName || 'Your Team'}</h1>
+              <h1>{profileData.name || profileData.teamName || 'Your Profile'}</h1>
               {profileData.registrationNumber && (
                 <span className="profile-rising-id">ID: #{profileData.registrationNumber}</span>
               )}
@@ -646,6 +666,7 @@ function Profile() {
             <p className="profile-phone-text">
               <Phone size={13} style={{ display: 'inline', marginRight: '4px' }} />
               {profileData.phone ? (profileData.phone.length === 10 ? `+91 ${profileData.phone}` : profileData.phone) : 'No phone linked'}
+              {profileData.name && profileData.teamName ? ` • ${profileData.teamName}` : ''}
             </p>
           </div>
 
@@ -870,6 +891,18 @@ function Profile() {
               </div>
 
               <div className="profile-fields-grid">
+                <div className="form-group">
+                  <label htmlFor="profileUserName">User Name</label>
+                  <input
+                    id="profileUserName"
+                    type="text"
+                    placeholder="Enter your name"
+                    value={profileData.name || ''}
+                    onChange={(e) => setProfileData(prev => ({ ...prev, name: e.target.value }))}
+                    autoComplete="name"
+                  />
+                </div>
+
                 <div className="form-group">
                   <label htmlFor="teamName">Team Name</label>
                   <input

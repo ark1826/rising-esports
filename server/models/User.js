@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 const userSchema = new mongoose.Schema({
   phone: { type: String, required: true, unique: true, trim: true },
   password: { type: String, required: true, minlength: 6 },
+  name: { type: String, default: '', trim: true },
   teamName: { type: String, trim: true },
   registrationNumber: { type: Number, unique: true, sparse: true },
   walletBalance: { type: Number, default: 0, min: 0 },

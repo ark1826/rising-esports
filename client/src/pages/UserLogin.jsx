@@ -4,6 +4,7 @@ import axios from 'axios'
 
 function UserLogin() {
   const [mode, setMode] = useState('login') // 'login' | 'register' | 'forgot'
+  const [userName, setUserName] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [teamName, setTeamName] = useState('')
@@ -35,11 +36,12 @@ function UserLogin() {
       const isRegister = mode === 'register'
       const endpoint = isRegister ? '/api/users/register' : '/api/users/login'
       const payload = isRegister
-        ? { phone: phone.trim(), password, teamName: teamName.trim() }
+        ? { name: userName.trim(), phone: phone.trim(), password, teamName: teamName.trim() }
         : { phone: phone.trim(), password }
 
       const { data } = await axios.post(`${apiUrl}${endpoint}`, payload)
       localStorage.setItem('userInfo', JSON.stringify(data))
+      window.dispatchEvent(new Event('userInfoUpdated'))
       navigate(redirectTo, { replace: true })
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong. Please try again.')
@@ -87,6 +89,7 @@ function UserLogin() {
       // Save user session and auto redirect
       if (data.user?.token) {
         localStorage.setItem('userInfo', JSON.stringify(data.user))
+        window.dispatchEvent(new Event('userInfoUpdated'))
         setTimeout(() => {
           navigate(redirectTo, { replace: true })
         }, 1500)
@@ -316,6 +319,21 @@ function UserLogin() {
         ) : (
           /* ── LOGIN / REGISTER FORM ── */
           <form onSubmit={handleAuthSubmit} className="login-form">
+            {mode === 'register' && (
+              <div className="form-group">
+                <label htmlFor="userName">User Name</label>
+                <input
+                  id="userName"
+                  type="text"
+                  placeholder="Enter your name"
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  required
+                  autoComplete="name"
+                />
+              </div>
+            )}
+
             <div className="form-group">
               <label htmlFor="phone">Phone Number</label>
               <input
