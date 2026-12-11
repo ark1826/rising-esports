@@ -268,7 +268,9 @@ export default function DropListView({ slot, onClose, isStandalonePage = false, 
           </div>
           <div>
             <h2 className="v2-reg-title">REGISTERED TEAMS</h2>
-            <p className="v2-reg-subtitle">TEAMS CURRENTLY BOOKED</p>
+            <p className="v2-reg-subtitle">
+              {currentSlot?.matchName ? `${currentSlot.matchName} • ` : ''}{currentSlot?.date || 'Today'}
+            </p>
           </div>
         </div>
 

@@ -27,14 +27,14 @@ const isValidClipsUrl = (urlString) => {
 router.get('/', async (req, res) => {
   try {
     const { type } = req.query;
-    const filter = { status: 'active' };
+    const filter = { status: 'active', isPublished: { $ne: false } };
     if (type && (type === 'PLAYER' || type === 'TEAM')) {
       filter.type = type;
     }
 
     const requirements = await Requirement.find(filter)
       .populate('user', 'teamName registrationNumber phone whatsappNumber teamLogo')
-      .sort({ createdAt: -1 });
+      .sort({ updatedAt: -1, createdAt: -1 });
 
     res.json(requirements);
   } catch (error) {
@@ -46,15 +46,15 @@ router.get('/', async (req, res) => {
 // USER PROTECTED ROUTES
 // ──────────────────────────────────────────────
 
-// GET /api/requirements/my — Get logged-in user's own active requirements
+// GET /api/requirements/my — Get logged-in user's own requirements (published + drafts)
 router.get('/my', userProtect, async (req, res) => {
   try {
     const requirements = await Requirement.find({
       user: req.user._id,
-      status: 'active',
+      status: { $ne: 'deleted' },
     })
       .populate('user', 'teamName registrationNumber phone whatsappNumber teamLogo')
-      .sort({ createdAt: -1 });
+      .sort({ updatedAt: -1, createdAt: -1 });
 
     res.json(requirements);
   } catch (error) {
@@ -62,21 +62,71 @@ router.get('/my', userProtect, async (req, res) => {
   }
 });
 
-// POST /api/requirements — Publish a new requirement
+// Helper to validate requirement fields consistently on create and edit
+const validateRequirementBody = (body) => {
+  const { type, device, role, availability, playingTime, age, experience, contact, clips } = body;
+
+  if (!type || (type !== 'PLAYER' && type !== 'TEAM')) {
+    return 'Requirement type must be either PLAYER or TEAM';
+  }
+  if (!device || !String(device).trim()) return 'Device is required';
+  if (!role || !String(role).trim()) return 'Role is required';
+  if (!age || !String(age).trim()) return 'Age is required';
+  if (!experience || !String(experience).trim()) return 'Experience is required';
+  if (!contact || !String(contact).trim()) return 'Contact information is required';
+
+  if (type === 'PLAYER') {
+    if (!availability || !String(availability).trim()) {
+      return 'Availability is required for Looking for Player';
+    }
+  } else if (type === 'TEAM') {
+    if (!playingTime || !String(playingTime).trim()) {
+      return 'Playing Time is required for Looking for Team';
+    }
+    if (!clips || !String(clips).trim()) {
+      return 'Clips link is required for Looking for Team';
+    }
+    if (!isValidClipsUrl(clips)) {
+      return 'Invalid Clips URL. Please provide a valid YouTube (video/Shorts) or Instagram (Reel/Post) link.';
+    }
+  }
+  return null;
+};
+
+// POST /api/requirements — Publish a new requirement (or save as draft)
 router.post('/', userProtect, async (req, res) => {
   try {
     const userId = req.user._id;
+    const publishNow = req.body.isPublished !== false;
 
-    // 1. Mandatory Business Rule: Maximum 2 active requirements per user
-    const activeCount = await Requirement.countDocuments({
-      user: userId,
-      status: 'active',
-    });
-
-    if (activeCount >= 2) {
-      return res.status(400).json({
-        message: 'You can have a maximum of 2 active requirements at a time. Please remove one of your existing requirements before publishing another.',
+    // 1. Mandatory Business Rule: Maximum 2 active published requirements per user
+    if (publishNow) {
+      const publishedCount = await Requirement.countDocuments({
+        user: userId,
+        status: 'active',
+        isPublished: { $ne: false },
       });
+
+      if (publishedCount >= 2) {
+        return res.status(400).json({
+          message: 'You can have a maximum of 2 published requirements at a time. Please unpublish or remove one before publishing another.',
+        });
+      }
+    } else {
+      const totalCount = await Requirement.countDocuments({
+        user: userId,
+        status: { $ne: 'deleted' },
+      });
+      if (totalCount >= 5) {
+        return res.status(400).json({
+          message: 'Maximum limit of 5 total requirements (including drafts) reached.',
+        });
+      }
+    }
+
+    const validationError = validateRequirementBody(req.body);
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
     }
 
     const {
@@ -93,69 +143,150 @@ router.post('/', userProtect, async (req, res) => {
       clips,
     } = req.body;
 
-    // 2. Validate Type
-    if (!type || (type !== 'PLAYER' && type !== 'TEAM')) {
-      return res.status(400).json({ message: 'Requirement type must be either PLAYER or TEAM' });
-    }
-
-    // 3. Validate Common Required Fields
-    if (!device || !device.trim()) {
-      return res.status(400).json({ message: 'Device is required' });
-    }
-    if (!role || !role.trim()) {
-      return res.status(400).json({ message: 'Role is required' });
-    }
-    if (!age || !age.trim()) {
-      return res.status(400).json({ message: 'Age is required' });
-    }
-    if (!experience || !experience.trim()) {
-      return res.status(400).json({ message: 'Experience is required' });
-    }
-    if (!contact || !contact.trim()) {
-      return res.status(400).json({ message: 'Contact information is required' });
-    }
-
-    // 4. Validate Specific Fields per Type
-    if (type === 'PLAYER') {
-      if (!availability || !availability.trim()) {
-        return res.status(400).json({ message: 'Availability is required for Looking for Player' });
-      }
-    } else if (type === 'TEAM') {
-      if (!playingTime || !playingTime.trim()) {
-        return res.status(400).json({ message: 'Playing Time is required for Looking for Team' });
-      }
-      if (!clips || !clips.trim()) {
-        return res.status(400).json({ message: 'Clips link is required for Looking for Team' });
-      }
-      if (!isValidClipsUrl(clips)) {
-        return res.status(400).json({
-          message: 'Invalid Clips URL. Please provide a valid YouTube (video/Shorts) or Instagram (Reel/Post) link.',
-        });
-      }
-    }
-
-    // 5. Create Requirement
     const requirement = await Requirement.create({
       user: userId,
       type,
       device: device.trim(),
       role: role.trim(),
-      availability: availability ? availability.trim() : '',
-      playingTime: playingTime ? playingTime.trim() : '',
+      availability: type === 'PLAYER' && availability ? availability.trim() : '',
+      playingTime: type === 'TEAM' && playingTime ? playingTime.trim() : '',
       age: age.trim(),
       experience: experience.trim(),
       contact: contact.trim(),
       achievements: achievements ? achievements.trim() : '',
       additionalInfo: additionalInfo ? additionalInfo.trim() : '',
-      clips: clips ? clips.trim() : '',
+      clips: type === 'TEAM' && clips ? clips.trim() : '',
       status: 'active',
+      isPublished: publishNow,
+      isEdited: false,
+      editedAt: null,
     });
 
     const populated = await Requirement.findById(requirement._id)
       .populate('user', 'teamName registrationNumber phone whatsappNumber teamLogo');
 
     res.status(201).json({
-      message: 'Requirement published successfully!',
+      message: publishNow ? 'Requirement published successfully!' : 'Requirement saved as draft!',
+      requirement: populated,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// PUT /api/requirements/:id — Edit an existing requirement (without duplicating)
+router.put('/:id', userProtect, async (req, res) => {
+  try {
+    const existing = await Requirement.findById(req.params.id);
+    if (!existing || existing.status === 'deleted') {
+      return res.status(404).json({ message: 'Requirement not found' });
+    }
+
+    if (existing.user.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'You are only authorized to edit your own requirements' });
+    }
+
+    const nextPublished = req.body.isPublished !== undefined
+      ? Boolean(req.body.isPublished)
+      : existing.isPublished !== false;
+
+    // Enforce max 2 active published requirements when publishing a draft
+    if (nextPublished && existing.isPublished === false) {
+      const otherPublishedCount = await Requirement.countDocuments({
+        _id: { $ne: existing._id },
+        user: req.user._id,
+        status: 'active',
+        isPublished: { $ne: false },
+      });
+      if (otherPublishedCount >= 2) {
+        return res.status(400).json({
+          message: 'You can have a maximum of 2 published requirements at a time. Please unpublish or remove one before publishing another.',
+        });
+      }
+    }
+
+    const validationError = validateRequirementBody({
+      ...existing.toObject(),
+      ...req.body,
+    });
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
+    }
+
+    const nextType = req.body.type || existing.type;
+    existing.type = nextType;
+    existing.device = String(req.body.device ?? existing.device).trim();
+    existing.role = String(req.body.role ?? existing.role).trim();
+    existing.availability = nextType === 'PLAYER' ? String(req.body.availability ?? existing.availability).trim() : '';
+    existing.playingTime = nextType === 'TEAM' ? String(req.body.playingTime ?? existing.playingTime).trim() : '';
+    existing.age = String(req.body.age ?? existing.age).trim();
+    existing.experience = String(req.body.experience ?? existing.experience).trim();
+    existing.contact = String(req.body.contact ?? existing.contact).trim();
+    existing.achievements = req.body.achievements !== undefined ? String(req.body.achievements).trim() : existing.achievements;
+    existing.additionalInfo = req.body.additionalInfo !== undefined ? String(req.body.additionalInfo).trim() : existing.additionalInfo;
+    existing.clips = nextType === 'TEAM' ? String(req.body.clips ?? existing.clips).trim() : '';
+    existing.status = 'active';
+    existing.isPublished = nextPublished;
+    existing.isEdited = true;
+    existing.editedAt = new Date();
+
+    await existing.save();
+
+    const populated = await Requirement.findById(existing._id)
+      .populate('user', 'teamName registrationNumber phone whatsappNumber teamLogo');
+
+    res.json({
+      message: nextPublished
+        ? 'Requirement updated and published successfully!'
+        : 'Requirement updated and saved as draft!',
+      requirement: populated,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// PATCH /api/requirements/:id/publish — Toggle publish / draft status of user's own requirement
+router.patch('/:id/publish', userProtect, async (req, res) => {
+  try {
+    const existing = await Requirement.findById(req.params.id);
+    if (!existing || existing.status === 'deleted') {
+      return res.status(404).json({ message: 'Requirement not found' });
+    }
+
+    if (existing.user.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'You are only authorized to update your own requirements' });
+    }
+
+    const nextPublished = typeof req.body.isPublished === 'boolean'
+      ? req.body.isPublished
+      : existing.isPublished === false;
+
+    if (nextPublished) {
+      const otherPublishedCount = await Requirement.countDocuments({
+        _id: { $ne: existing._id },
+        user: req.user._id,
+        status: 'active',
+        isPublished: { $ne: false },
+      });
+      if (otherPublishedCount >= 2) {
+        return res.status(400).json({
+          message: 'You can have a maximum of 2 published requirements at a time. Please unpublish or remove one first.',
+        });
+      }
+      existing.status = 'active';
+    }
+
+    existing.isPublished = nextPublished;
+    await existing.save();
+
+    const populated = await Requirement.findById(existing._id)
+      .populate('user', 'teamName registrationNumber phone whatsappNumber teamLogo');
+
+    res.json({
+      message: nextPublished
+        ? 'Requirement is now published and visible to everyone!'
+        : 'Requirement moved to drafts.',
       requirement: populated,
     });
   } catch (error) {

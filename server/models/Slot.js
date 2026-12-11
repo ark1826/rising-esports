@@ -66,6 +66,7 @@ const slotSchema = new mongoose.Schema({
   whatsappLink: { type: String, default: '' }, // WhatsApp group invite link — only returned to paid users
   customLink: { type: String, default: '' },   // Custom slot link uploaded by admin (e.g. WhatsApp, Discord, or match URL)
   // ── Extended scheduling fields (backward-compatible) ──
+  info: { type: String, default: '' },               // Admin-controlled slot information shown when clicking Info
   description: { type: String, default: '' },        // Tournament overview / rules (shown on detail page)
   prizePoolTotal: { type: Number, default: 0, min: 0 }, // Total prize pool e.g. ₹5000
   isPublished: { type: Boolean, default: true },     // false = draft (admin-only), true = visible to public

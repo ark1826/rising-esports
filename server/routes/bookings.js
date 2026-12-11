@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import { Booking } from '../models/Booking.js';
 import { User } from '../models/User.js';
+import { Team } from '../models/Team.js';
 import { Slot } from '../models/Slot.js';
 import { Tournament } from '../models/Tournament.js';
 import { Notification } from '../models/Notification.js';
@@ -11,6 +12,25 @@ const router = express.Router();
 
 const generateOrderId = (prefix = 'ORD') =>
   `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+// Helper: Resolve selected Team (or fallback starter Team / User) for booking snapshots
+const resolveUserTeamSnapshot = async (userId, requestedTeamId) => {
+  const userDoc = await User.findById(userId).select('teamName teamLogo phone whatsappNumber erangelDrop rondoDrop miramarDrop').lean();
+  let teamDoc = null;
+  if (requestedTeamId) {
+    teamDoc = await Team.findOne({ _id: requestedTeamId, userId }).lean();
+  }
+  if (!teamDoc) {
+    teamDoc = await Team.findOne({ userId }).sort({ createdAt: 1 }).lean();
+  }
+  return {
+    teamId: teamDoc?._id || null,
+    teamName: teamDoc?.teamName || userDoc?.teamName || (userDoc?.phone ? `Team ${userDoc.phone.slice(-4)}` : 'Unknown Team'),
+    teamLogo: teamDoc?.teamLogo || userDoc?.teamLogo || '',
+    teamNumber: teamDoc?.number || userDoc?.whatsappNumber || userDoc?.phone || '',
+    userDoc,
+  };
+};
 
 // GET /api/bookings — Admin: get all bookings
 router.get('/', protect, async (req, res) => {
@@ -28,7 +48,7 @@ router.get('/', protect, async (req, res) => {
 
 // POST /api/bookings/create — User: create a UPI booking (pending_verification)
 router.post('/create', userProtect, async (req, res) => {
-  const { slotId, tournamentId, utrNumber } = req.body;
+  const { slotId, tournamentId, utrNumber, teamId } = req.body;
   const userId = req.user._id;
 
   if (!slotId && !tournamentId) {
@@ -87,9 +107,13 @@ router.post('/create', userProtect, async (req, res) => {
 
     const orderId = generateOrderId('UPI');
 
-    const userDoc = await User.findById(userId).select('erangelDrop rondoDrop miramarDrop');
+    const { teamId: resolvedTeamId, teamName, teamLogo, teamNumber, userDoc } = await resolveUserTeamSnapshot(userId, teamId);
     const booking = await Booking.create({
       userId,
+      teamId: resolvedTeamId,
+      teamName,
+      teamLogo,
+      teamNumber,
       slotId: slotId || undefined,
       tournamentId: tournamentId || undefined,
       type,
@@ -254,11 +278,41 @@ router.get('/status/:orderId', async (req, res) => {
 // GET /api/bookings/my & /api/bookings/my-bookings — Current user's bookings
 const getMyBookings = async (req, res) => {
   try {
-    const bookings = await Booking.find({ userId: req.user._id })
-      .populate('slotId', 'matchName slotTime entryFee price maxTeams date timing maps mode note')
-      .populate('tournamentId', 'title game date entryFee prizePool')
-      .sort({ createdAt: -1 });
-    res.json(bookings);
+    const [bookings, userTeams] = await Promise.all([
+      Booking.find({ userId: req.user._id })
+        .populate('userId', 'teamName teamLogo phone whatsappNumber registrationNumber')
+        .populate('slotId', 'matchName slotTime entryFee price maxTeams date timing maps mode note lobby category scheduleMatches prizeDistribution info description rules registrationStatus customLink whatsappLink roomId roomPassword')
+        .populate('tournamentId', 'title game date location entryFee prizePool status')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Team.find({ userId: req.user._id }).sort({ createdAt: 1 }).lean(),
+    ]);
+
+    const fallbackTeam = userTeams[0] || null;
+    const sanitized = bookings.map((b) => {
+      const isPaid = b.paymentStatus === 'paid';
+      let safeSlot = b.slotId;
+      let waLink = '';
+      if (safeSlot && typeof safeSlot === 'object') {
+        const rawLink = (safeSlot.whatsappLink || safeSlot.customLink || '').trim();
+        waLink = isPaid ? rawLink : '';
+        if (!isPaid) {
+          const { roomId, roomPassword, whatsappLink, customLink, ...rest } = safeSlot;
+          safeSlot = rest;
+        }
+      }
+      const userObj = b.userId && typeof b.userId === 'object' ? b.userId : null;
+      return {
+        ...b,
+        slotId: safeSlot,
+        teamName: b.teamName || fallbackTeam?.teamName || userObj?.teamName || 'Your Team',
+        teamLogo: b.teamLogo || fallbackTeam?.teamLogo || userObj?.teamLogo || '',
+        teamNumber: b.teamNumber || fallbackTeam?.number || userObj?.whatsappNumber || userObj?.phone || '',
+        whatsappLink: waLink,
+      };
+    });
+
+    res.json(sanitized);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

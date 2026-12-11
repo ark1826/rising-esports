@@ -1,6 +1,7 @@
 import express from 'express';
 import crypto from 'crypto';
 import { User } from '../models/User.js';
+import { Team } from '../models/Team.js';
 import { Transaction } from '../models/Transaction.js';
 import { Slot } from '../models/Slot.js';
 import { Tournament } from '../models/Tournament.js';
@@ -316,7 +317,7 @@ router.post('/withdraw', userProtect, async (req, res) => {
 
 // POST /api/wallet/pay-slot — Pay for slot using wallet balance
 router.post('/pay-slot', userProtect, async (req, res) => {
-  const { slotId } = req.body;
+  const { slotId, teamId } = req.body;
   if (!slotId) {
     return res.status(400).json({ message: 'slotId is required' });
   }
@@ -371,6 +372,18 @@ router.post('/pay-slot', userProtect, async (req, res) => {
 
     const txnId = generateTxnId('WAL_PAY');
 
+    // Resolve team snapshot for this booking
+    let teamDoc = null;
+    if (teamId) {
+      teamDoc = await Team.findOne({ _id: teamId, userId: user._id }).lean();
+    }
+    if (!teamDoc) {
+      teamDoc = await Team.findOne({ userId: user._id }).sort({ createdAt: 1 }).lean();
+    }
+    const resolvedTeamName = teamDoc?.teamName || user.teamName || (user.phone ? `Team ${user.phone.slice(-4)}` : 'Unknown Team');
+    const resolvedTeamLogo = teamDoc?.teamLogo || user.teamLogo || '';
+    const resolvedTeamNumber = teamDoc?.number || user.whatsappNumber || user.phone || '';
+
     // Create or update booking
     let booking;
     if (existing) {
@@ -379,10 +392,18 @@ router.post('/pay-slot', userProtect, async (req, res) => {
       existing.paidAt = new Date();
       existing.amount = price;
       existing.paymentId = txnId;
+      existing.teamId = teamDoc?._id || existing.teamId || null;
+      existing.teamName = resolvedTeamName;
+      existing.teamLogo = resolvedTeamLogo;
+      existing.teamNumber = resolvedTeamNumber;
       booking = await existing.save();
     } else {
       booking = await Booking.create({
         userId: user._id,
+        teamId: teamDoc?._id || null,
+        teamName: resolvedTeamName,
+        teamLogo: resolvedTeamLogo,
+        teamNumber: resolvedTeamNumber,
         slotId: slot._id,
         type: 'slot',
         amount: price,

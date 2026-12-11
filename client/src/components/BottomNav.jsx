@@ -34,8 +34,8 @@ export default function BottomNav() {
     },
     {
       label: 'My Matches',
-      path: '/slots?tab=my',
-      isActive: (loc) => loc.pathname === '/slots' && loc.search.includes('tab=my'),
+      path: '/my-matches',
+      isActive: (loc) => loc.pathname === '/my-matches',
       icon: (active) => (
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={active ? 2.2 : 1.8} strokeLinecap="round" strokeLinejoin="round">
           <circle cx="12" cy="12" r="9" />

@@ -212,6 +212,7 @@ function Rankings() {
             const pal = STICKER_PALETTES[idx % STICKER_PALETTES.length]
             const matches = team.totalMatches != null ? team.totalMatches : 0
             const wwcd = team.wwcd != null ? team.wwcd : 0
+            const drops = team.drops != null ? team.drops : 0
             const finishes = team.finishes != null ? team.finishes : 0
             const placePoints = team.placePoints != null
               ? team.placePoints
@@ -274,7 +275,7 @@ function Rankings() {
                   </div>
                 </div>
 
-                {/* Right side: 4 Stat Columns (WWCD | PLACE | FINISH | TOTAL) */}
+                {/* Right side: Stat Columns (WWCD | PLACE | FINISH | DROPS | TOTAL) */}
                 <div className="ranking-team-stats">
                   <div className="ranking-stat-col">
                     <span className="ranking-stat-label">WWCD</span>
@@ -289,6 +290,11 @@ function Rankings() {
                   <div className="ranking-stat-col">
                     <span className="ranking-stat-label">FINISH</span>
                     <span className="ranking-stat-val">{finishes}</span>
+                  </div>
+                  <div className="ranking-stat-divider" />
+                  <div className="ranking-stat-col">
+                    <span className="ranking-stat-label">DROPS</span>
+                    <span className="ranking-stat-val">{drops}</span>
                   </div>
                   <div className="ranking-stat-divider" />
                   <div className="ranking-stat-col col-total">

@@ -5,10 +5,11 @@ import axios from 'axios';
 import {
   Users, MapPin, Search, AlertTriangle, Check, RefreshCw, X,
   ChevronRight, Crosshair, Copy, CheckCheck, Grid, Columns, Shield, Sparkles, Calendar,
-  ArrowLeft, Trophy, Clock, Info
+  ArrowLeft, Trophy, Clock, Info, MessageCircle, ExternalLink, KeyRound
 } from 'lucide-react';
 import PaymentModal from '../components/PaymentModal';
 import DropListView from '../components/DropListView';
+import { getValidWhatsAppUrl, formatMatchDateDisplay } from './MyMatches';
 import soldierBgImg from '../assets/droplist_bg_soldier.jpg';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -352,6 +353,7 @@ function TodaySlots() {
   const [copiedField, setCopiedField] = useState(null);
   const [paymentModal, setPaymentModal] = useState(null);
   const [walletBalance, setWalletBalance] = useState(0);
+  const [infoModal, setInfoModal] = useState(null);
 
   // Filter States
   const [selectedDate, setSelectedDate] = useState(() => new Date());
@@ -364,7 +366,6 @@ function TodaySlots() {
 
   const navigate = useNavigate();
   const location = useLocation();
-  const isMyMatchesTab = new URLSearchParams(location.search).get('tab') === 'my';
   const getUserInfo = useCallback(() => {
     try {
       return JSON.parse(localStorage.getItem('userInfo') || 'null');
@@ -374,9 +375,13 @@ function TodaySlots() {
   }, []);
   const userInfo = getUserInfo();
 
-  // Sync category and slotId from query params
+  // Redirect legacy ?tab=my to dedicated My Matches page
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    if (params.get('tab') === 'my') {
+      navigate('/my-matches', { replace: true });
+      return;
+    }
     const cat = params.get('category');
     if (cat) {
       const c = cat.toUpperCase();
@@ -394,7 +399,7 @@ function TodaySlots() {
         setSubPage('details');
       }
     }
-  }, [location.search, slots]);
+  }, [location.search, slots, navigate]);
 
   // ── Fetch slots ──
   const fetchSlots = useCallback(async () => {
@@ -722,15 +727,14 @@ function TodaySlots() {
 
   // ── Filtered Slots ──
   const filteredSlots = useMemo(() => {
-    // If user is on "my" matches tab
-    if (isMyMatchesTab) {
-      return slots.filter((slot) => Boolean(myBookings[slot._id]));
-    }
-
     const year = selectedDate.getFullYear();
     const month = String(selectedDate.getMonth() + 1).padStart(2, '0');
     const day = String(selectedDate.getDate()).padStart(2, '0');
     const localIso = `${year}-${month}-${day}`;
+    const formattedSel = formatDateDisplay(selectedDate).toLowerCase();
+    const selDayNum = selectedDate.getDate();
+    const selMonthShort = selectedDate.toLocaleDateString('en-US', { month: 'short' }).toLowerCase();
+    const selMonthLong = selectedDate.toLocaleDateString('en-US', { month: 'long' }).toLowerCase();
 
     return slots.filter((slot) => {
       // 1. Filter by category
@@ -748,38 +752,50 @@ function TodaySlots() {
         }
       }
 
-      // 2. Filter by slotTime or date
+      // 2. Prioritize explicit slot.date entered by Admin
+      if (slot.date && String(slot.date).trim()) {
+        const slotDateStr = String(slot.date).trim();
+        const sLower = slotDateStr.toLowerCase();
+
+        if (slotDateStr.includes(localIso)) return true;
+        if (sLower.includes(formattedSel)) return true;
+        if (sLower.includes(`${selDayNum} ${selMonthShort}`) || sLower.includes(`${selDayNum} ${selMonthLong}`)) {
+          return true;
+        }
+        if (isTodaySelected && sLower.includes('today')) return true;
+
+        const parsedDate = new Date(slotDateStr);
+        if (!isNaN(parsedDate.getTime())) {
+          const pIso = `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, '0')}-${String(parsedDate.getDate()).padStart(2, '0')}`;
+          if (pIso === localIso) return true;
+        }
+        return false;
+      }
+
+      // 3. Fallback to slotTime formatted in Asia/Kolkata IST
       if (slot.slotTime) {
         const d = new Date(slot.slotTime);
         if (!isNaN(d.getTime())) {
-          const sYear = d.getFullYear();
-          const sMonth = String(d.getMonth() + 1).padStart(2, '0');
-          const sDay = String(d.getDate()).padStart(2, '0');
-          const sIso = `${sYear}-${sMonth}-${sDay}`;
-          return sIso === localIso;
+          const istIso = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+          return istIso === localIso;
         }
-      }
-
-      if (slot.date) {
-        const slotDateStr = String(slot.date).trim();
-        // Check ISO format YYYY-MM-DD
-        if (slotDateStr.includes(localIso)) return true;
-
-        // Check local date formatting e.g. 23 Sep 2026 or 28 Sep
-        const formattedSel = formatDateDisplay(selectedDate).toLowerCase();
-        if (slotDateStr.toLowerCase().includes(formattedSel)) return true;
-
-        // If today is selected and slot is marked today, allow
-        if (isTodaySelected && slotDateStr.toLowerCase().includes('today')) return true;
-
-        // Slot date does not match selected date
-        return false;
       }
 
       // If slot has neither slotTime nor date, only allow on today
       return isTodaySelected;
     });
-  }, [slots, selectedCategory, selectedDate, isTodaySelected, isMyMatchesTab, myBookings]);
+  }, [slots, selectedCategory, selectedDate, isTodaySelected]);
+
+  // Dynamically fetch fresh slot details for Info button so admin updates show immediately
+  const handleOpenSlotInfo = async (slot) => {
+    setInfoModal({ slot, loading: true });
+    try {
+      const { data } = await axios.get(`${API_URL}/api/slots/${slot._id}`);
+      setInfoModal({ slot: data || slot, loading: false });
+    } catch {
+      setInfoModal({ slot, loading: false });
+    }
+  };
 
   // ── Open payment modal ──
   const openPaymentModal = (slot) => {
@@ -981,23 +997,7 @@ function TodaySlots() {
   };
 
   // Helper to format scheduled date for slot
-  const formatSlotScheduledDate = (slot) => {
-    if (!slot) return '';
-    if (slot.slotTime) {
-      const d = new Date(slot.slotTime);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      }
-    }
-    if (slot.date) {
-      const parsed = new Date(slot.date);
-      if (!isNaN(parsed.getTime()) && String(slot.date).includes('-')) {
-        return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      }
-      return String(slot.date);
-    }
-    return 'Today';
-  };
+  const formatSlotScheduledDate = (slot) => formatMatchDateDisplay(slot);
 
   // Avatar color helper
   const avatarColors = ['coral', 'blue', 'emerald', 'purple'];
@@ -1056,10 +1056,11 @@ function TodaySlots() {
           {/* Tab 1: Overview */}
           {tourneyTab === 'overview' && (
             <div>
-              <div className="tourney-section-heading">Tournament Overview</div>
-              <p className="tourney-overview-text">
-                {activeTournament.description ||
-                  'Daily grind scrims for all the passionate BGMI players. Compete, showcase your skills and win exciting rewards!'}
+              <div className="tourney-section-heading">Slot Information</div>
+              <p className="tourney-overview-text" style={{ whiteSpace: 'pre-wrap' }}>
+                {(activeTournament.info && activeTournament.info.trim()) ||
+                  (activeTournament.description && activeTournament.description.trim()) ||
+                  'No additional information provided by admin for this slot.'}
               </p>
 
               {/* 2x2 Stats Grid */}
@@ -1076,7 +1077,7 @@ function TodaySlots() {
                   <div className="tourney-stat-icon"><Trophy size={16} /></div>
                   <div>
                     <div className="tourney-stat-label">Prize Pool</div>
-                    <div className="tourney-stat-value">₹{(activeTournament.prizePoolTotal || (activeTournament.prizePool ? Number(String(activeTournament.prizePool).replace(/[^0-9]/g, '')) : 5000)).toLocaleString('en-IN')}</div>
+                    <div className="tourney-stat-value">₹{(activeTournament.prizePoolTotal || (activeTournament.prizePool ? Number(String(activeTournament.prizePool).replace(/[^0-9]/g, '')) : 0)).toLocaleString('en-IN')}</div>
                   </div>
                 </div>
 
@@ -1092,15 +1093,17 @@ function TodaySlots() {
                   <div className="tourney-stat-icon"><Crosshair size={16} /></div>
                   <div>
                     <div className="tourney-stat-label">Lobby</div>
-                    <div className="tourney-stat-value">{activeTournament.lobby || '01'}</div>
+                    <div className="tourney-stat-value">{activeTournament.lobby || 'LOBBY 1'}</div>
                   </div>
                 </div>
 
                 <div className="tourney-stat-card" style={{ gridColumn: 'span 2' }}>
                   <div className="tourney-stat-icon"><Clock size={16} /></div>
                   <div>
-                    <div className="tourney-stat-label">Start Time</div>
-                    <div className="tourney-stat-value">{activeTournament.date || '10 Oct 2026'} • {activeTournament.timing || '02:00 PM'}</div>
+                    <div className="tourney-stat-label">Date &amp; Start Time</div>
+                    <div className="tourney-stat-value">
+                      {formatSlotScheduledDate(activeTournament)} • {activeTournament.scheduleMatches?.[0]?.time || activeTournament.timing || 'TBA'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1110,7 +1113,7 @@ function TodaySlots() {
                 <button
                   type="button"
                   className="tourney-register-cta-btn"
-                  onClick={() => handleGetCredentials(activeTournament)}
+                  onClick={() => handleOpenCredentials(activeTournament)}
                 >
                   Room Credentials
                 </button>
@@ -1146,34 +1149,33 @@ function TodaySlots() {
               </div>
 
               <div className="tourney-teams-list-wrap">
-                {(activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0
-                  ? activeTournament.bookedTeams.slice(0, 3)
-                  : [
-                      { teamName: 'Team Apex', teamTag: 'RISING-1023' },
-                      { teamName: 'Future Masters', teamTag: 'RISING-1042' },
-                      { teamName: 'Rising Warriors', teamTag: 'RISING-1081' }
-                    ]
-                ).map((t, idx) => (
-                  <div
-                    key={idx}
-                    className="tourney-team-row"
-                    onClick={() => setSubPage('registered_teams')}
-                  >
-                    <div className="tourney-team-left">
-                      <div
-                        className="tourney-team-crest"
-                        style={{ background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
-                      >
-                        {getTeamMonogram(t.teamName, t.teamTag)}
+                {activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0 ? (
+                  activeTournament.bookedTeams.slice(0, 3).map((t, idx) => (
+                    <div
+                      key={t.bookingId || idx}
+                      className="tourney-team-row"
+                      onClick={() => setSubPage('registered_teams')}
+                    >
+                      <div className="tourney-team-left">
+                        <div
+                          className="tourney-team-crest"
+                          style={{ background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
+                        >
+                          {getTeamMonogram(t.teamName, t.teamTag)}
+                        </div>
+                        <div>
+                          <div className="tourney-team-name">{t.teamName}</div>
+                          <div className="tourney-team-tag">{t.registrationNumber ? `RISING-${t.registrationNumber}` : 'Confirmed Team'}</div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="tourney-team-name">{t.teamName}</div>
-                        <div className="tourney-team-tag">{t.teamTag || `RISING-${1023 + idx * 19}`}</div>
-                      </div>
+                      <ChevronRight size={16} color="#94a3b8" />
                     </div>
-                    <ChevronRight size={16} color="#94a3b8" />
+                  ))
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '1rem', color: '#94a3b8', fontSize: '0.8rem', background: 'rgba(255,255,255,0.02)', borderRadius: '10px' }}>
+                    No teams registered yet for this slot.
                   </div>
-                ))}
+                )}
               </div>
 
               {/* Drop Details link card */}
@@ -1298,35 +1300,29 @@ function TodaySlots() {
           </div>
 
           <div className="tourney-teams-list-wrap">
-            {(activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0
-              ? activeTournament.bookedTeams
-              : [
-                  { teamName: 'Team Apex', teamTag: 'RISING-1023' },
-                  { teamName: 'Future Masters', teamTag: 'RISING-1042' },
-                  { teamName: 'Rising Warriors', teamTag: 'RISING-1081' },
-                  { teamName: 'Gods Reign', teamTag: 'RISING-1105' },
-                  { teamName: 'Toxic Esports', teamTag: 'RISING-1148' },
-                  { teamName: 'Blaze Gaming', teamTag: 'RISING-1176' },
-                  { teamName: 'Shadow Squad', teamTag: 'RISING-1203' },
-                  { teamName: 'Nova Esports', teamTag: 'RISING-1230' }
-                ]
-            ).map((t, idx) => (
-              <div key={idx} className="tourney-team-row">
-                <div className="tourney-team-left">
-                  <div
-                    className="tourney-team-crest"
-                    style={{ background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
-                  >
-                    {getTeamMonogram(t.teamName, t.teamTag)}
+            {activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0 ? (
+              activeTournament.bookedTeams.map((t, idx) => (
+                <div key={t.bookingId || idx} className="tourney-team-row">
+                  <div className="tourney-team-left">
+                    <div
+                      className="tourney-team-crest"
+                      style={{ background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
+                    >
+                      {getTeamMonogram(t.teamName, t.teamTag)}
+                    </div>
+                    <div>
+                      <div className="tourney-team-name">{t.teamName}</div>
+                      <div className="tourney-team-tag">{t.registrationNumber ? `RISING-${t.registrationNumber}` : 'Confirmed Team'}</div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="tourney-team-name">{t.teamName}</div>
-                    <div className="tourney-team-tag">{t.teamTag || `RISING-${1023 + idx * 19}`}</div>
-                  </div>
+                  <ChevronRight size={16} color="#94a3b8" />
                 </div>
-                <ChevronRight size={16} color="#94a3b8" />
+              ))
+            ) : (
+              <div style={{ textAlign: 'center', padding: '1.5rem', color: '#94a3b8', fontSize: '0.84rem' }}>
+                No teams registered yet for this slot.
               </div>
-            ))}
+            )}
           </div>
 
           {/* Drop details link card */}
@@ -1381,38 +1377,33 @@ function TodaySlots() {
               </tr>
             </thead>
             <tbody>
-              {(activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0
-                ? activeTournament.bookedTeams
-                : [
-                    { teamName: 'Team Apex', teamTag: 'R1023', drop: 'Pochinki' },
-                    { teamName: 'Future Masters', teamTag: 'R1042', drop: 'School' },
-                    { teamName: 'Rising Warriors', teamTag: 'R1081', drop: 'Rozhok' },
-                    { teamName: 'Gods Reign', teamTag: 'R1105', drop: 'Georgopol' },
-                    { teamName: 'Toxic Esports', teamTag: 'R1148', drop: 'Yasnaya' },
-                    { teamName: 'Blaze Gaming', teamTag: 'R1176', drop: 'Prison' },
-                    { teamName: 'Shadow Squad', teamTag: 'R1203', drop: 'Shooting Range' },
-                    { teamName: 'Nova Esports', teamTag: 'R1230', drop: 'Novorepnoye' },
-                    { teamName: 'Vortex Gaming', teamTag: 'R1255', drop: 'Lipovka' }
-                  ]
-              ).map((t, idx) => {
-                const mapKey = (resolveMaps(activeTournament)[0] || 'ERANGEL');
-                const dropLoc = t.drop || getTeamDrop(t, mapKey) || 'TBD';
-                return (
-                  <tr key={idx} className="drop-row">
-                    <td style={{ color: '#c084fc', fontWeight: 900 }}>{idx + 1}</td>
-                    <td className="team-col">
-                      <div
-                        className="tourney-team-crest"
-                        style={{ width: '26px', height: '26px', fontSize: '0.65rem', background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
-                      >
-                        {getTeamMonogram(t.teamName, t.teamTag)}
-                      </div>
-                      <span>{t.teamName}</span>
-                    </td>
-                    <td className="drop-col">{dropLoc}</td>
-                  </tr>
-                );
-              })}
+              {activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0 ? (
+                activeTournament.bookedTeams.map((t, idx) => {
+                  const mapKey = (resolveMaps(activeTournament)[0] || 'ERANGEL');
+                  const dropLoc = t.drop || getTeamDrop(t, mapKey) || 'TBD';
+                  return (
+                    <tr key={t.bookingId || idx} className="drop-row">
+                      <td style={{ color: '#c084fc', fontWeight: 900 }}>{idx + 1}</td>
+                      <td className="team-col">
+                        <div
+                          className="tourney-team-crest"
+                          style={{ width: '26px', height: '26px', fontSize: '0.65rem', background: STICKER_PALETTES[idx % STICKER_PALETTES.length].bg }}
+                        >
+                          {getTeamMonogram(t.teamName, t.teamTag)}
+                        </div>
+                        <span>{t.teamName}</span>
+                      </td>
+                      <td className="drop-col">{dropLoc}</td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: 'center', color: '#94a3b8', padding: '1rem' }}>
+                    No drop locations recorded yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -1429,155 +1420,97 @@ function TodaySlots() {
             </h2>
           </div>
 
-          {/* ── Main Tab Switcher (Available Slots vs My Registered Matches) ── */}
-          <div
-            style={{
-              display: 'flex',
-              gap: '0.5rem',
-              margin: '0.5rem 0 0.85rem',
-              background: 'rgba(255, 255, 255, 0.04)',
-              padding: '4px',
-              borderRadius: '12px',
-              border: '1px solid rgba(139, 92, 246, 0.22)'
-            }}
-          >
+          {/* Date Pills: [ Today ] [ Tomorrow ] */}
+          <div className="cat-date-pills">
             <button
               type="button"
-              onClick={() => navigate('/slots')}
-              style={{
-                flex: 1,
-                padding: '0.55rem 0.75rem',
-                borderRadius: '9px',
-                border: 'none',
-                background: !isMyMatchesTab ? 'linear-gradient(135deg, #7c3aed, #6d28d9)' : 'transparent',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: '0.8rem',
-                letterSpacing: '0.5px',
-                cursor: 'pointer',
-                boxShadow: !isMyMatchesTab ? '0 4px 14px rgba(124, 58, 237, 0.35)' : 'none'
-              }}
+              className={`cat-date-pill ${isTodaySelected ? 'active' : ''}`}
+              onClick={resetToToday}
             >
-              AVAILABLE SLOTS
+              Today
             </button>
             <button
               type="button"
-              onClick={() => navigate('/slots?tab=my')}
-              style={{
-                flex: 1,
-                padding: '0.55rem 0.75rem',
-                borderRadius: '9px',
-                border: 'none',
-                background: isMyMatchesTab ? 'linear-gradient(135deg, #7c3aed, #6d28d9)' : 'transparent',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: '0.8rem',
-                letterSpacing: '0.5px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.4rem',
-                boxShadow: isMyMatchesTab ? '0 4px 14px rgba(124, 58, 237, 0.35)' : 'none'
+              className={`cat-date-pill ${!isTodaySelected ? 'active' : ''}`}
+              onClick={() => {
+                const tom = new Date();
+                tom.setDate(tom.getDate() + 1);
+                setSelectedDate(tom);
               }}
             >
-              <span>MY MATCHES</span>
-              {Object.keys(myBookings).length > 0 && (
-                <span
-                  style={{
-                    background: isMyMatchesTab ? 'rgba(255,255,255,0.25)' : '#7c3aed',
-                    padding: '1px 6px',
-                    borderRadius: '999px',
-                    fontSize: '0.7rem',
-                    fontWeight: 800
-                  }}
-                >
-                  {Object.keys(myBookings).length}
-                </span>
-              )}
+              Tomorrow
             </button>
           </div>
 
-          {!isMyMatchesTab && (
-            <>
-              {/* Date Pills: [ Today ] [ Tomorrow ] */}
-              <div className="cat-date-pills">
-                <button
-                  type="button"
-                  className={`cat-date-pill ${isTodaySelected ? 'active' : ''}`}
-                  onClick={resetToToday}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  className={`cat-date-pill ${!isTodaySelected ? 'active' : ''}`}
-                  onClick={() => {
-                    const tom = new Date();
-                    tom.setDate(tom.getDate() + 1);
-                    setSelectedDate(tom);
-                  }}
-                >
-                  Tomorrow
-                </button>
-              </div>
+          {/* Date Picker Row */}
+          <div className="cat-date-picker-row">
+            <div className="cat-date-display">
+              <Calendar size={15} />
+              <span>{formatDateDisplay(selectedDate)}</span>
+            </div>
+            <label className="cat-date-calendar-btn" title="Pick date">
+              <Calendar size={18} />
+              <input
+                type="date"
+                style={{
+                  position: 'absolute',
+                  opacity: 0,
+                  width: '100%',
+                  height: '100%',
+                  left: 0,
+                  top: 0,
+                  cursor: 'pointer'
+                }}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    const parts = e.target.value.split('-');
+                    const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+                    setSelectedDate(d);
+                  }
+                }}
+              />
+            </label>
+          </div>
 
-              {/* Date Picker Row */}
-              <div className="cat-date-picker-row">
-                <div className="cat-date-display">
-                  <Calendar size={15} />
-                  <span>{formatDateDisplay(selectedDate)}</span>
-                </div>
-                <label className="cat-date-calendar-btn" title="Pick date">
-                  <Calendar size={18} />
-                  <input
-                    type="date"
-                    style={{
-                      position: 'absolute',
-                      opacity: 0,
-                      width: '100%',
-                      height: '100%',
-                      left: 0,
-                      top: 0,
-                      cursor: 'pointer'
-                    }}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        const parts = e.target.value.split('-');
-                        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-                        setSelectedDate(d);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
+          {/* Category Pills */}
+          <div className="ts-tabs-row" style={{ marginBottom: '0.85rem' }}>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`ts-tab-pill ${selectedCategory === cat ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
 
-              {/* Category Pills */}
-              <div className="ts-tabs-row" style={{ marginBottom: '1rem' }}>
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    className={`ts-tab-pill ${selectedCategory === cat ? 'active' : ''}`}
-                    onClick={() => setSelectedCategory(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-      {/* ── Available Slots Header ── */}
-      <div className="ts-section-header">
-        <div className="ts-section-title">
-          <div className="ts-indicator-bar" />
-          <h2>{isMyMatchesTab ? 'My Registered Matches' : 'Available Slots'}</h2>
-        </div>
-        <div className="ts-count-badge">
-          {filteredSlots.length} {isMyMatchesTab ? 'BOOKED' : 'AVAILABLE'}
-        </div>
-      </div>
+          {/* Clean Compact Schedule & Date Summary Bar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              padding: '0.5rem 0.75rem',
+              marginBottom: '0.85rem',
+              borderRadius: '10px',
+              background: 'rgba(139, 92, 246, 0.08)',
+              border: '1px solid rgba(139, 92, 246, 0.2)',
+              fontSize: '0.78rem',
+              color: '#cbd5e1',
+              fontWeight: 600
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', color: '#e2e8f0' }}>
+              <Calendar size={14} color="#c084fc" />
+              {formatDateDisplay(selectedDate)}
+            </span>
+            <span style={{ color: '#c084fc', fontWeight: 700 }}>
+              {filteredSlots.length} {filteredSlots.length === 1 ? 'Slot' : 'Slots'}
+            </span>
+          </div>
 
       {/* ── Content Grid / Loading / Empty State ── */}
       {loading ? (
@@ -1600,96 +1533,46 @@ function TodaySlots() {
             <line x1="8" y1="2" x2="8" y2="6"/>
             <line x1="3" y1="10" x2="21" y2="10"/>
           </svg>
-          {isMyMatchesTab ? (
-            <>
-              <h3 style={{ color: '#fff', fontSize: '1.25rem', marginBottom: '0.4rem' }}>
-                {!userInfo ? 'Please Log In' : 'No Bookings Found'}
-              </h3>
-              <p style={{ fontSize: '0.9rem', maxWidth: '380px', margin: '0 auto 1.25rem' }}>
-                {!userInfo
-                  ? 'Sign in to your account to view your registered matches.'
-                  : 'You have not registered for any upcoming tournament or scrim slots yet.'}
-              </p>
-              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-                {!userInfo ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/user/login', { state: { from: '/slots?tab=my' } })}
-                    style={{
-                      background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
-                      border: 'none',
-                      color: '#ffffff',
-                      padding: '0.6rem 1.5rem',
-                      borderRadius: '8px',
-                      fontWeight: 800,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    SIGN IN NOW
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/slots')}
-                    style={{
-                      background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
-                      border: 'none',
-                      color: '#ffffff',
-                      padding: '0.6rem 1.5rem',
-                      borderRadius: '8px',
-                      fontWeight: 800,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    EXPLORE SLOTS
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <h3 style={{ color: '#fff', fontSize: '1.25rem', marginBottom: '0.4rem' }}>No Slots Available</h3>
-              <p style={{ fontSize: '0.9rem', maxWidth: '360px', margin: '0 auto 1.25rem' }}>
-                There are no slots scheduled under <strong>{selectedCategory}</strong> for {formatDateDisplay(selectedDate)}.
-              </p>
-              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-                {selectedCategory !== 'ALL' && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('ALL')}
-                    style={{
-                      background: 'rgba(121, 40, 202, 0.25)',
-                      border: '1px solid #7928ca',
-                      color: '#c084fc',
-                      padding: '0.5rem 1.25rem',
-                      borderRadius: '8px',
-                      fontWeight: 800,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    VIEW ALL CATEGORIES
-                  </button>
-                )}
-                {!isTodaySelected && (
-                  <button
-                    type="button"
-                    onClick={resetToToday}
-                    style={{
-                      background: 'rgba(255, 255, 255, 0.1)',
-                      border: '1px solid rgba(255, 255, 255, 0.2)',
-                      color: '#ffffff',
-                      padding: '0.5rem 1.25rem',
-                      borderRadius: '8px',
-                      fontWeight: 800,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    GO TO TODAY
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+          <h3 style={{ color: '#fff', fontSize: '1.25rem', marginBottom: '0.4rem' }}>No Slots Available</h3>
+          <p style={{ fontSize: '0.9rem', maxWidth: '360px', margin: '0 auto 1.25rem' }}>
+            There are no slots scheduled under <strong>{selectedCategory}</strong> for {formatDateDisplay(selectedDate)}.
+          </p>
+          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+            {selectedCategory !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('ALL')}
+                style={{
+                  background: 'rgba(121, 40, 202, 0.25)',
+                  border: '1px solid #7928ca',
+                  color: '#c084fc',
+                  padding: '0.5rem 1.25rem',
+                  borderRadius: '8px',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                VIEW ALL CATEGORIES
+              </button>
+            )}
+            {!isTodaySelected && (
+              <button
+                type="button"
+                onClick={resetToToday}
+                style={{
+                  background: 'rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  color: '#ffffff',
+                  padding: '0.5rem 1.25rem',
+                  borderRadius: '8px',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                GO TO TODAY
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         filteredSlots.map((slot) => {
@@ -1701,8 +1584,9 @@ function TodaySlots() {
           const isPending = userBooking?.paymentStatus === 'pending' || userBooking?.paymentStatus === 'pending_verification';
           const isSoldOut = Boolean(slot.isSoldOut || remainingSlots <= 0);
 
-          const waRawLink = (userBooking?.whatsappLink || userBooking?.slotLink || '').trim();
-          const normalizedWaLink = waRawLink ? (waRawLink.startsWith('http://') || waRawLink.startsWith('https://') ? waRawLink : `https://${waRawLink}`) : '';
+          const waRawLink = isPaid ? (userBooking?.whatsappLink || userBooking?.slotLink || '').trim() : '';
+          const normalizedWaLink = getValidWhatsAppUrl(waRawLink);
+          const slotDateText = formatSlotScheduledDate(slot);
 
           const defaultPrizes = [
             { rank: '#1', prize: '₹400' },
@@ -1721,6 +1605,40 @@ function TodaySlots() {
               <div className="cat-slot-header-row">
                 <h3 className="cat-slot-card-title">{slot.matchName || 'RISING 1-3 GRIND SCRIMS'}</h3>
                 <span className="cat-slot-lobby-badge">{slot.lobby || 'LOBBY 2'}</span>
+              </div>
+
+              {/* Date & Category Meta Strip */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                  margin: '0.1rem 0 0.6rem',
+                  padding: '0.35rem 0.6rem',
+                  borderRadius: '8px',
+                  background: 'rgba(139, 92, 246, 0.08)',
+                  border: '1px solid rgba(139, 92, 246, 0.16)',
+                  fontSize: '0.73rem',
+                  color: '#cbd5e1'
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 600 }}>
+                  <Calendar size={12} color="#c084fc" />
+                  {slotDateText}
+                </span>
+                <span
+                  style={{
+                    color: '#c084fc',
+                    fontWeight: 800,
+                    fontSize: '0.68rem',
+                    letterSpacing: '0.6px',
+                    textTransform: 'uppercase'
+                  }}
+                >
+                  {slot.category || 'SCRIMS'}
+                </span>
               </div>
 
               {/* Row 1: 5-Pillar Prize Distribution Grid */}
@@ -1785,8 +1703,7 @@ function TodaySlots() {
                   className="cat-slot-action-btn"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setActiveTournament(slot);
-                    setSubPage('details');
+                    handleOpenSlotInfo(slot);
                   }}
                 >
                   <Info size={14} color="#c084fc" />
@@ -1794,13 +1711,79 @@ function TodaySlots() {
                 </button>
               </div>
 
+              {/* Booked Actions Strip: Join WhatsApp Group + Room Credentials */}
+              {isPaid && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    marginBottom: '0.6rem'
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {normalizedWaLink && (
+                    <a
+                      href={normalizedWaLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        flex: '1 1 160px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.4rem',
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: '10px',
+                        background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                        border: '1px solid rgba(74, 222, 128, 0.45)',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '0.76rem',
+                        letterSpacing: '0.3px',
+                        textDecoration: 'none',
+                        boxShadow: '0 4px 14px rgba(22, 163, 74, 0.28)'
+                      }}
+                    >
+                      <MessageCircle size={14} />
+                      <span>Join WhatsApp Group</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCredentials(slot)}
+                    style={{
+                      flex: normalizedWaLink ? '0 1 auto' : '1 1 100%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.35rem',
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '10px',
+                      background: 'rgba(139, 92, 246, 0.16)',
+                      border: '1px solid rgba(167, 139, 250, 0.4)',
+                      color: '#e9d5ff',
+                      fontWeight: 700,
+                      fontSize: '0.75rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <KeyRound size={13} />
+                    <span>Room ID / Pass</span>
+                  </button>
+                </div>
+              )}
+
               {/* Row 4: Bottom Banner / Registration CTA (Cyberpunk Purple Gradient) */}
               <div
                 className="cat-slot-bottom-banner"
                 onClick={() => {
                   if (isPaid && normalizedWaLink) {
-                    window.open(normalizedWaLink, '_blank');
-                  } else if (!isPaid && !isPending && !isSoldOut) {
+                    window.open(normalizedWaLink, '_blank', 'noopener,noreferrer');
+                  } else if (isPaid) {
+                    handleOpenCredentials(slot);
+                  } else if (!isPending && !isSoldOut) {
                     openPaymentModal(slot);
                   }
                 }}
@@ -2017,6 +2000,245 @@ function TodaySlots() {
                 >
                   CLOSE
                 </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
+
+      {/* ── Dynamic Slot Info Modal (Admin-Controlled Content) ── */}
+      {infoModal && (() => {
+        const infoSlot = infoModal.slot || {};
+        const adminInfoText = (infoSlot.info || '').trim();
+        const extraDesc = (infoSlot.description || '').trim();
+        const slotMatches = resolveSlotMatches(infoSlot);
+        const modalBookedCount = Math.max(0, Number(infoSlot.bookedCount) || 0);
+        const modalMaxTeams = Number(infoSlot.maxTeams) || 20;
+        const modalBooking = myBookings[infoSlot._id];
+        const modalIsPaid = modalBooking?.paymentStatus === 'paid';
+        const modalIsPending = modalBooking?.paymentStatus === 'pending' || modalBooking?.paymentStatus === 'pending_verification';
+        const modalIsSoldOut = Boolean(infoSlot.isSoldOut || modalBookedCount >= modalMaxTeams);
+
+        return createPortal(
+          <div
+            className="credentials-modal-overlay"
+            style={{ zIndex: 10050 }}
+            onClick={() => setInfoModal(null)}
+          >
+            <div
+              className="credentials-modal-content"
+              style={{ maxWidth: '520px', width: '94%', maxHeight: '88vh', overflowY: 'auto' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="credentials-modal-header">
+                <div>
+                  <h2>SLOT <span>INFORMATION</span></h2>
+                  <p className="credentials-modal-sub">
+                    {infoSlot.matchName || 'Tournament Slot'} • {infoSlot.lobby || 'LOBBY 1'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="modal-close-btn"
+                  aria-label="Close info modal"
+                  onClick={() => setInfoModal(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="credentials-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: '0.6rem'
+                  }}
+                >
+                  <div
+                    style={{
+                      background: 'rgba(139, 92, 246, 0.08)',
+                      border: '1px solid rgba(139, 92, 246, 0.2)',
+                      borderRadius: '10px',
+                      padding: '0.6rem 0.75rem'
+                    }}
+                  >
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>
+                      Match Date
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: '#f8fafc', fontWeight: 700, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Calendar size={13} color="#c084fc" />
+                      <span>{formatSlotScheduledDate(infoSlot)}</span>
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      background: 'rgba(139, 92, 246, 0.08)',
+                      border: '1px solid rgba(139, 92, 246, 0.2)',
+                      borderRadius: '10px',
+                      padding: '0.6rem 0.75rem'
+                    }}
+                  >
+                    <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>
+                      Entry / Slots
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: '#f8fafc', fontWeight: 700, marginTop: '2px' }}>
+                      ₹{infoSlot.entryFee != null ? infoSlot.entryFee : 60} • {modalBookedCount}/{modalMaxTeams} Teams
+                    </div>
+                  </div>
+                </div>
+
+                {slotMatches.length > 0 && (
+                  <div
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.03)',
+                      border: '1px solid rgba(139, 92, 246, 0.18)',
+                      borderRadius: '12px',
+                      padding: '0.7rem 0.85rem'
+                    }}
+                  >
+                    <div style={{ fontSize: '0.72rem', color: '#c084fc', fontWeight: 800, letterSpacing: '0.5px', textTransform: 'uppercase', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Clock size={13} />
+                      <span>Match Schedule</span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {slotMatches.map((m, idx) => (
+                        <span
+                          key={idx}
+                          style={{
+                            padding: '0.3rem 0.55rem',
+                            borderRadius: '8px',
+                            background: 'rgba(124, 58, 237, 0.16)',
+                            border: '1px solid rgba(139, 92, 246, 0.28)',
+                            fontSize: '0.75rem',
+                            color: '#e2e8f0',
+                            fontWeight: 600
+                          }}
+                        >
+                          M{m.matchNumber || idx + 1} ({m.map}): {m.time}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    background: 'rgba(15, 12, 32, 0.9)',
+                    border: '1px solid rgba(167, 139, 250, 0.3)',
+                    borderRadius: '12px',
+                    padding: '0.9rem 1rem'
+                  }}
+                >
+                  <div style={{ fontSize: '0.74rem', color: '#c084fc', fontWeight: 800, letterSpacing: '0.6px', textTransform: 'uppercase', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Info size={14} />
+                    <span>Instructions & Details</span>
+                  </div>
+                  {infoModal.loading ? (
+                    <p style={{ margin: 0, color: '#a78bfa', fontSize: '0.85rem' }}>Loading slot details...</p>
+                  ) : adminInfoText ? (
+                    <p
+                      style={{
+                        margin: 0,
+                        color: '#f1f5f9',
+                        fontSize: '0.9rem',
+                        lineHeight: 1.55,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {adminInfoText}
+                    </p>
+                  ) : extraDesc ? (
+                    <p
+                      style={{
+                        margin: 0,
+                        color: '#f1f5f9',
+                        fontSize: '0.9rem',
+                        lineHeight: 1.55,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {extraDesc}
+                    </p>
+                  ) : (
+                    <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem', fontStyle: 'italic' }}>
+                      No additional instructions provided by the admin for this slot.
+                    </p>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', paddingTop: '0.25rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = infoSlot;
+                      setInfoModal(null);
+                      setTeamsModalSlot(target);
+                      setTeamsModalTab('drops');
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '0.6rem 0.85rem',
+                      borderRadius: '10px',
+                      background: 'rgba(56, 189, 248, 0.14)',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      color: '#7dd3fc',
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Drop Chart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = infoSlot;
+                      setInfoModal(null);
+                      setActiveTournament(target);
+                      setSubPage('details');
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '0.6rem 0.85rem',
+                      borderRadius: '10px',
+                      background: 'rgba(139, 92, 246, 0.16)',
+                      border: '1px solid rgba(167, 139, 250, 0.35)',
+                      color: '#e9d5ff',
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Full Match Page
+                  </button>
+                  {!modalIsPaid && !modalIsPending && !modalIsSoldOut && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = infoSlot;
+                        setInfoModal(null);
+                        openPaymentModal(target);
+                      }}
+                      style={{
+                        flex: '1 1 100%',
+                        padding: '0.68rem 1rem',
+                        borderRadius: '10px',
+                        background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
+                        border: 'none',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '0.85rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Book Slot — ₹{infoSlot.entryFee != null ? infoSlot.entryFee : 60}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>,

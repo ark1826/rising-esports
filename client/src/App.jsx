@@ -8,6 +8,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 // Lazy load pages for fast initial bundle and instant page load on mobile
 const Home = lazy(() => import('./pages/Home'));
 const TodaySlots = lazy(() => import('./pages/TodaySlots'));
+const MyMatches = lazy(() => import('./pages/MyMatches'));
 const Rankings = lazy(() => import('./pages/Rankings'));
 const Tournaments = lazy(() => import('./pages/Tournaments'));
 const AdminLogin = lazy(() => import('./pages/AdminLogin'));
@@ -98,7 +99,7 @@ function App() {
             <Route path="/signin" element={<Navigate to="/user/login" replace />} />
 
             {/* Matches & Slots Aliases */}
-            <Route path="/my-matches" element={<Navigate to="/slots?tab=my" replace />} />
+            <Route path="/my-matches" element={<MyMatches />} />
             <Route path="/matches" element={<Navigate to="/slots" replace />} />
 
             {/* Admin Routes */}

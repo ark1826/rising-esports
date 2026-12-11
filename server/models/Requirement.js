@@ -69,6 +69,18 @@ const requirementSchema = new mongoose.Schema({
     enum: ['active', 'inactive', 'deleted'],
     default: 'active',
   },
+  isPublished: {
+    type: Boolean,
+    default: true,
+  },
+  isEdited: {
+    type: Boolean,
+    default: false,
+  },
+  editedAt: {
+    type: Date,
+    default: null,
+  },
 }, { timestamps: true });
 
 export const Requirement = mongoose.model('Requirement', requirementSchema);

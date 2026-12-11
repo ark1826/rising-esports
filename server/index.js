@@ -16,6 +16,7 @@ import resultRoutes from './routes/results.js';
 import requirementRoutes from './routes/requirements.js';
 import configRoutes from './routes/config.js';
 import notificationRoutes from './routes/notifications.js';
+import teamRoutes from './routes/teams.js';
 import { Admin } from './models/Admin.js';
 import { Ranking } from './models/Ranking.js';
 import { Slot } from './models/Slot.js';
@@ -156,6 +157,9 @@ app.use('/config', configRoutes);
 
 app.use('/api/notifications', notificationRoutes);
 app.use('/notifications', notificationRoutes);
+
+app.use('/api/teams', teamRoutes);
+app.use('/teams', teamRoutes);
 
 // Health check routes
 app.get("/", (req, res) => res.send("Rising Esports API is running..."));

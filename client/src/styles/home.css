@@ -2842,39 +2842,44 @@
 /* Mobile responsive adjustments */
 @media (max-width: 480px) {
   .ranking-team-card {
-    padding: 0.55rem 0.65rem;
+    padding: 0.55rem 0.55rem;
+  }
+  .ranking-team-left {
+    gap: 0.45rem;
+    padding-right: 0.35rem;
   }
   .ranking-rank-badge {
-    width: 22px;
-    height: 22px;
-    font-size: 0.68rem;
+    width: 20px;
+    height: 20px;
+    font-size: 0.65rem;
   }
   .ranking-team-avatar-wrap {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
   }
   .ranking-team-avatar-fallback {
-    font-size: 0.72rem;
+    font-size: 0.68rem;
   }
   .ranking-team-title {
-    font-size: 0.8rem;
+    font-size: 0.78rem;
   }
   .ranking-team-matches {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
   }
   .ranking-stat-col {
-    min-width: 38px;
-    padding: 0 0.2rem;
+    min-width: 30px;
+    padding: 0 0.16rem;
   }
   .ranking-stat-label {
-    font-size: 0.54rem;
+    font-size: 0.5rem;
+    letter-spacing: 0.3px;
   }
   .ranking-stat-val {
-    font-size: 0.76rem;
+    font-size: 0.72rem;
   }
   .ranking-stat-col.col-total .ranking-stat-val {
-    font-size: 0.86rem;
+    font-size: 0.8rem;
   }
 }
 

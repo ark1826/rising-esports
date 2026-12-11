@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import paymentQR from '../assets/payment_qr.png';
 import WithdrawalSuccessModal from '../components/WithdrawalSuccessModal';
+import { compressImage } from '../utils/imageCompressor';
 import {
   User,
   Shield,
@@ -23,6 +24,10 @@ import {
   Check,
   ArrowLeft,
   Clock,
+  Plus,
+  Edit2,
+  Trash2,
+  Users,
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -59,6 +64,12 @@ function Profile() {
   });
 
   const [transactions, setTransactions] = useState([]);
+  const [teams, setTeams] = useState([]);
+  const [showTeamModal, setShowTeamModal] = useState(false);
+  const [editingTeam, setEditingTeam] = useState(null);
+  const [teamForm, setTeamForm] = useState({ teamName: '', teamLogo: '', number: '', drops: '0' });
+  const [teamSaving, setTeamSaving] = useState(false);
+  const [teamModalError, setTeamModalError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [logoPreview, setLogoPreview] = useState('');
@@ -102,10 +113,11 @@ function Profile() {
 
     try {
       const config = { headers: { Authorization: `Bearer ${currentUsr.token}` } };
-      const [profileRes, txnsRes, walletRes] = await Promise.all([
+      const [profileRes, txnsRes, walletRes, teamsRes] = await Promise.all([
         axios.get(`${API_URL}/api/users/profile`, config),
         axios.get(`${API_URL}/api/wallet/transactions`, config).catch(() => ({ data: [] })),
         axios.get(`${API_URL}/api/wallet/balance`, config).catch(() => ({ data: { balance: 0 } })),
+        axios.get(`${API_URL}/api/teams/my`, config).catch(() => ({ data: [] })),
       ]);
 
       const data = profileRes.data;
@@ -125,6 +137,7 @@ function Profile() {
       }));
       setLogoPreview(data.teamLogo || '');
       setTransactions(txnsRes.data || []);
+      setTeams(Array.isArray(teamsRes.data) ? teamsRes.data : []);
     } catch (err) {
       console.error('Error fetching profile:', err);
       if (err.response?.status === 401) {
@@ -175,6 +188,125 @@ function Profile() {
       setProfileData((prev) => ({ ...prev, teamLogo: reader.result }));
     };
     reader.readAsDataURL(file);
+  };
+
+  // Multi-team handlers
+  const handleOpenTeamModal = (team = null) => {
+    setTeamModalError('');
+    if (team) {
+      setEditingTeam(team);
+      setTeamForm({
+        teamName: team.teamName || '',
+        teamLogo: team.teamLogo || '',
+        number: team.number || '',
+        drops: team.drops != null ? String(team.drops) : '0',
+      });
+    } else {
+      setEditingTeam(null);
+      setTeamForm({
+        teamName: '',
+        teamLogo: '',
+        number: profileData.whatsappNumber || profileData.phone || '',
+        drops: '0',
+      });
+    }
+    setShowTeamModal(true);
+  };
+
+  const handleTeamLogoFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setTeamModalError('Please select a valid image file (PNG, JPG, WEBP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setTeamModalError('Logo image size must be less than 5MB.');
+      return;
+    }
+    try {
+      const compressed = await compressImage(file, 512, 512, 0.85);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setTeamForm((prev) => ({ ...prev, teamLogo: reader.result }));
+      };
+      reader.readAsDataURL(compressed);
+    } catch {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setTeamForm((prev) => ({ ...prev, teamLogo: reader.result }));
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleSaveTeam = async (e) => {
+    e.preventDefault();
+    const currentUsr = getUserInfo();
+    if (!currentUsr || !currentUsr.token) {
+      navigate('/user/login');
+      return;
+    }
+
+    const trimmedName = (teamForm.teamName || '').trim();
+    const trimmedNumber = (teamForm.number || '').trim();
+    const dropsNum = Number(teamForm.drops === '' ? 0 : teamForm.drops);
+
+    if (!trimmedName) {
+      setTeamModalError('Team Name is required.');
+      return;
+    }
+    if (!trimmedNumber) {
+      setTeamModalError('Team Number is required.');
+      return;
+    }
+    if (isNaN(dropsNum) || dropsNum < 0) {
+      setTeamModalError('Drops must be 0 or a positive number.');
+      return;
+    }
+
+    setTeamModalError('');
+    setTeamSaving(true);
+    try {
+      const config = { headers: { Authorization: `Bearer ${currentUsr.token}` } };
+      const payload = {
+        teamName: trimmedName,
+        teamLogo: teamForm.teamLogo || '',
+        number: trimmedNumber,
+        drops: Math.floor(dropsNum),
+      };
+
+      if (editingTeam) {
+        await axios.put(`${API_URL}/api/teams/${editingTeam._id}`, payload, config);
+        setNotification({ type: 'success', message: `Team "${trimmedName}" updated successfully!` });
+      } else {
+        await axios.post(`${API_URL}/api/teams`, payload, config);
+        setNotification({ type: 'success', message: `Team "${trimmedName}" created successfully!` });
+      }
+
+      setShowTeamModal(false);
+      await fetchProfileData();
+    } catch (err) {
+      setTeamModalError(err.response?.data?.message || 'Failed to save team details.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
+
+  const handleDeleteTeam = async (team) => {
+    const currentUsr = getUserInfo();
+    if (!currentUsr || !currentUsr.token) return;
+    if (!window.confirm(`Are you sure you want to delete team "${team.teamName}"?`)) return;
+
+    try {
+      await axios.delete(`${API_URL}/api/teams/${team._id}`, {
+        headers: { Authorization: `Bearer ${currentUsr.token}` },
+      });
+      setTeams((prev) => prev.filter((t) => t._id !== team._id));
+      setNotification({ type: 'success', message: `Team "${team.teamName}" removed.` });
+    } catch (err) {
+      setNotification({ type: 'error', message: err.response?.data?.message || 'Failed to delete team.' });
+    }
   };
 
   // Save Team Details & Drops
@@ -575,6 +707,160 @@ function Profile() {
       {/* ── TAB 1: DETAILS ── */}
       {activeTab === 'details' && (
         <div className="profile-tab-content fade-in">
+          {/* ── MY TEAMS (Multiple Team Creation & Management) ── */}
+          <div className="profile-form-section" style={{ marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+              <div className="section-title-wrap" style={{ marginBottom: 0 }}>
+                <Users size={20} className="section-icon" />
+                <h3>My Teams ({teams.length})</h3>
+              </div>
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => handleOpenTeamModal(null)}
+                style={{ padding: '0.5rem 0.95rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Plus size={16} />
+                <span>Create Team</span>
+              </button>
+            </div>
+
+            {teams.length === 0 ? (
+              <div style={{
+                textAlign: 'center',
+                padding: '1.75rem 1rem',
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px dashed rgba(139, 92, 246, 0.35)',
+                borderRadius: '12px',
+              }}>
+                <Shield size={32} style={{ color: '#c084fc', margin: '0 auto 0.6rem', opacity: 0.7 }} />
+                <p style={{ margin: '0 0 0.75rem', color: '#94a3b8', fontSize: '0.84rem' }}>
+                  No teams created yet. Create your first team or add multiple rosters under your account.
+                </p>
+                <button
+                  type="button"
+                  className="action-btn"
+                  onClick={() => handleOpenTeamModal(null)}
+                  style={{ padding: '0.45rem 1rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  <Plus size={15} /> Create Your First Team
+                </button>
+              </div>
+            ) : (
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+                gap: '0.85rem',
+              }}>
+                {teams.map((team) => (
+                  <div
+                    key={team._id}
+                    style={{
+                      background: 'linear-gradient(135deg, rgba(18, 14, 38, 0.95) 0%, rgba(12, 9, 28, 0.98) 100%)',
+                      border: '1px solid rgba(139, 92, 246, 0.28)',
+                      borderRadius: '12px',
+                      padding: '0.9rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <div style={{
+                        width: '46px',
+                        height: '46px',
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        background: 'rgba(124, 58, 237, 0.18)',
+                        border: '1px solid rgba(168, 85, 247, 0.4)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}>
+                        {team.teamLogo ? (
+                          <img
+                            src={team.teamLogo}
+                            alt={team.teamName}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <span style={{ color: '#c084fc', fontWeight: 900, fontSize: '0.95rem' }}>
+                            {(team.teamName || 'TM').slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {team.teamName}
+                        </div>
+                        <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: '2px' }}>
+                          <Phone size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                          {team.number}
+                        </div>
+                      </div>
+                      <div style={{
+                        background: 'rgba(139, 92, 246, 0.15)',
+                        border: '1px solid rgba(139, 92, 246, 0.35)',
+                        borderRadius: '8px',
+                        padding: '4px 8px',
+                        textAlign: 'center',
+                        flexShrink: 0,
+                      }}>
+                        <div style={{ fontSize: '0.58rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>Drops</div>
+                        <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#c084fc' }}>{team.drops ?? 0}</div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.5rem', borderTop: '1px solid rgba(139, 92, 246, 0.15)', paddingTop: '0.6rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenTeamModal(team)}
+                        style={{
+                          flex: 1,
+                          background: 'rgba(124, 58, 237, 0.18)',
+                          border: '1px solid rgba(139, 92, 246, 0.4)',
+                          borderRadius: '8px',
+                          padding: '0.4rem 0.65rem',
+                          color: '#c4b5fd',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Edit2 size={13} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTeam(team)}
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(239, 68, 68, 0.35)',
+                          borderRadius: '8px',
+                          padding: '0.4rem 0.7rem',
+                          color: '#f87171',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <form onSubmit={handleSaveDetails} className="profile-details-form profile-form-section">
             {/* Team Details Section */}
             <div className="profile-form-block">
@@ -1095,6 +1381,173 @@ function Profile() {
               >
                 {processing ? 'Submitting Request...' : `Withdraw ₹${withdrawAmount || 0}`}
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: CREATE / EDIT TEAM (4 Required Fields Only) ── */}
+      {showTeamModal && (
+        <div className="modal-overlay fade-in" onClick={() => setShowTeamModal(false)}>
+          <div className="modal-content wallet-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '430px' }}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Users size={20} style={{ color: 'var(--purple-light)' }} />
+                <h3>{editingTeam ? 'Edit Team' : 'Create New Team'}</h3>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setShowTeamModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTeam} className="wallet-modal-form" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              {teamModalError && (
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.15)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  borderRadius: '8px',
+                  padding: '0.6rem 0.75rem',
+                  color: '#fca5a5',
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}>
+                  <AlertCircle size={15} />
+                  <span>{teamModalError}</span>
+                </div>
+              )}
+
+              {/* 1. Team Name */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="multi-team-name">Team Name *</label>
+                <input
+                  id="multi-team-name"
+                  type="text"
+                  placeholder="Enter team name"
+                  value={teamForm.teamName}
+                  onChange={(e) => setTeamForm((prev) => ({ ...prev, teamName: e.target.value }))}
+                  required
+                />
+              </div>
+
+              {/* 2. Team Logo */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="multi-team-logo">Team Logo</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <div style={{
+                    width: '54px',
+                    height: '54px',
+                    borderRadius: '10px',
+                    overflow: 'hidden',
+                    background: 'rgba(139, 92, 246, 0.12)',
+                    border: '1px solid rgba(139, 92, 246, 0.35)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}>
+                    {teamForm.teamLogo ? (
+                      <img src={teamForm.teamLogo} alt="Team Logo Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <Shield size={22} style={{ color: '#c084fc', opacity: 0.7 }} />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <label
+                      htmlFor="multi-team-logo"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '0.45rem 0.85rem',
+                        background: 'rgba(124, 58, 237, 0.2)',
+                        border: '1px solid rgba(168, 85, 247, 0.45)',
+                        borderRadius: '8px',
+                        color: '#e9d5ff',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        margin: 0,
+                      }}
+                    >
+                      <Camera size={14} />
+                      <span>{teamForm.teamLogo ? 'Change Logo Image' : 'Upload Logo Image'}</span>
+                    </label>
+                    <input
+                      id="multi-team-logo"
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={handleTeamLogoFileChange}
+                    />
+                    {teamForm.teamLogo && (
+                      <button
+                        type="button"
+                        onClick={() => setTeamForm((prev) => ({ ...prev, teamLogo: '' }))}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#f87171',
+                          fontSize: '0.72rem',
+                          textAlign: 'left',
+                          padding: 0,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Remove logo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Number */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="multi-team-number">Number *</label>
+                <input
+                  id="multi-team-number"
+                  type="tel"
+                  placeholder="Enter 10-digit contact number"
+                  value={teamForm.number}
+                  onChange={(e) => setTeamForm((prev) => ({ ...prev, number: e.target.value }))}
+                  required
+                />
+              </div>
+
+              {/* 4. Drops */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="multi-team-drops">Drops</label>
+                <input
+                  id="multi-team-drops"
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={teamForm.drops}
+                  onChange={(e) => setTeamForm((prev) => ({ ...prev, drops: e.target.value }))}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.35rem' }}>
+                <button
+                  type="button"
+                  className="tab-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => setShowTeamModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="action-btn"
+                  style={{ flex: 2 }}
+                  disabled={teamSaving}
+                >
+                  <Save size={16} />
+                  <span>{teamSaving ? 'Saving...' : (editingTeam ? 'Update Team' : 'Create Team')}</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { Team } from '../models/Team.js';
 import { Booking } from '../models/Booking.js';
 import { userProtect } from '../middleware/auth.js';
 
@@ -29,6 +30,22 @@ router.post('/register', async (req, res) => {
     const registrationNumber = lastUser ? lastUser.registrationNumber + 1 : 1001;
 
     const user = await User.create({ phone, password, teamName, registrationNumber });
+
+    // Create initial independent Team record if teamName was provided during registration
+    if (teamName && String(teamName).trim()) {
+      try {
+        await Team.create({
+          userId: user._id,
+          teamName: String(teamName).trim(),
+          teamLogo: '',
+          number: String(phone).trim(),
+          drops: 0,
+        });
+      } catch (teamErr) {
+        console.warn('[User Register] Could not auto-create starter team:', teamErr.message);
+      }
+    }
+
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '30d' });
 
     res.status(201).json({

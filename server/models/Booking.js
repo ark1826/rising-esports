@@ -2,6 +2,10 @@ import mongoose from 'mongoose';
 
 const bookingSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null },
+  teamName: { type: String, default: '', trim: true },
+  teamLogo: { type: String, default: '' },
+  teamNumber: { type: String, default: '', trim: true },
   slotId: { type: mongoose.Schema.Types.ObjectId, ref: 'Slot' },
   tournamentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Tournament' },
   type: { type: String, enum: ['slot', 'tournament'], default: 'slot' },

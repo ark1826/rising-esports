@@ -56,6 +56,8 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
   const [utrError, setUtrError] = useState('');
   const [copied, setCopied] = useState(false);
   const [payConfig, setPayConfig] = useState({ upiId: 'Q264921089@ybl', upiName: 'Rising Esports' });
+  const [userTeams, setUserTeams] = useState([]);
+  const [selectedTeamId, setSelectedTeamId] = useState('');
 
   const item = slot || tournament;
   const isSlot = Boolean(slot);
@@ -65,12 +67,24 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
   // Use actual QR code image provided by admin
   const qrUrl = paymentQR;
 
-  // Fetch payment config on mount
+  // Fetch payment config and user's registered teams on mount
   useEffect(() => {
     axios.get(`${API_URL}/api/config/payment`)
       .then(r => setPayConfig(r.data))
       .catch(() => {});
-  }, []);
+
+    if (userInfo?.token) {
+      axios.get(`${API_URL}/api/teams/my`, {
+        headers: { Authorization: `Bearer ${userInfo.token}` },
+      })
+        .then(r => {
+          const list = Array.isArray(r.data) ? r.data : [];
+          setUserTeams(list);
+          if (list.length > 0) setSelectedTeamId(list[0]._id);
+        })
+        .catch(() => {});
+    }
+  }, [userInfo?.token]);
 
   // Lock body scroll on mount & handle Escape key
   useEffect(() => {
@@ -103,7 +117,9 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
     setProcessing(true);
     try {
       const endpoint = isSlot ? '/api/wallet/pay-slot' : '/api/wallet/pay-tournament';
-      const body = isSlot ? { slotId: item._id } : { tournamentId: item._id };
+      const body = isSlot
+        ? { slotId: item._id, ...(selectedTeamId ? { teamId: selectedTeamId } : {}) }
+        : { tournamentId: item._id, ...(selectedTeamId ? { teamId: selectedTeamId } : {}) };
       const { data } = await axios.post(`${API_URL}${endpoint}`, body, {
         headers: { Authorization: `Bearer ${userInfo.token}` },
       });
@@ -131,6 +147,7 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
     try {
       const body = {
         utrNumber: trimmedUtr,
+        ...(selectedTeamId ? { teamId: selectedTeamId } : {}),
         ...(isSlot ? { slotId: item._id } : { tournamentId: item._id }),
       };
       const { data } = await axios.post(`${API_URL}/api/bookings/create`, body, {
@@ -229,6 +246,54 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
 
         {/* Scrollable Content Area */}
         <div className="payment-modal-scroll">
+          {userTeams.length > 0 && (
+            <div style={{
+              background: 'rgba(139, 92, 246, 0.1)',
+              border: '1px solid rgba(139, 92, 246, 0.3)',
+              borderRadius: '10px',
+              padding: '0.65rem 0.85rem',
+              marginBottom: '0.9rem',
+            }}>
+              <label style={{
+                display: 'block',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                color: '#c4b5fd',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+                marginBottom: '0.35rem',
+              }}>
+                Registering Team
+              </label>
+              {userTeams.length === 1 ? (
+                <div style={{ color: '#fff', fontWeight: 700, fontSize: '0.86rem' }}>
+                  {userTeams[0].teamName}
+                </div>
+              ) : (
+                <select
+                  value={selectedTeamId}
+                  onChange={(e) => setSelectedTeamId(e.target.value)}
+                  style={{
+                    width: '100%',
+                    background: '#120d26',
+                    border: '1px solid rgba(168, 85, 247, 0.4)',
+                    borderRadius: '8px',
+                    color: '#ffffff',
+                    padding: '0.48rem 0.65rem',
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    outline: 'none',
+                  }}
+                >
+                  {userTeams.map((t) => (
+                    <option key={t._id} value={t._id}>
+                      {t.teamName} ({t.drops ?? 0} Drops)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
 
           {/* ── WALLET TAB ── */}
           {activeTab === 'wallet' && (

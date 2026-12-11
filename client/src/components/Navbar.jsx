@@ -119,7 +119,7 @@ function Navbar() {
     if (notif.type?.includes('withdraw') || notif.type?.includes('deposit') || notif.type?.includes('wallet')) {
       navigate('/profile')
     } else if (notif.type?.includes('booking')) {
-      navigate('/slots?tab=my')
+      navigate('/my-matches')
     }
   }
 
@@ -241,7 +241,7 @@ function Navbar() {
           </NavLink>
 
           <NavLink
-            to="/slots?tab=my"
+            to="/my-matches"
             onClick={closeMenu}
             className={({ isActive }) => `drawer-nav-item ${isActive ? 'active' : ''}`}
           >

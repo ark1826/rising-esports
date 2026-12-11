@@ -15,6 +15,8 @@ import {
   Video,
   ExternalLink,
   Trash2,
+  Edit2,
+  Send,
   AlertCircle,
   CheckCircle2,
   MessageCircle,
@@ -46,6 +48,7 @@ export default function RequirementsPage() {
   
   // Modal states
   const [showModal, setShowModal] = useState(false);
+  const [editingReqId, setEditingReqId] = useState(null);
   const [formStep, setFormStep] = useState(1); // 1: Selection ("What are you looking for?"), 2: Actual Form
   const [selectedType, setSelectedType] = useState(null); // 'PLAYER' | 'TEAM'
   
@@ -61,11 +64,13 @@ export default function RequirementsPage() {
     achievements: '',
     additionalInfo: '',
     clips: '',
+    isPublished: true,
   });
 
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [togglingId, setTogglingId] = useState(null);
 
   const userInfo = useMemo(() => {
     try {
@@ -109,7 +114,13 @@ export default function RequirementsPage() {
       .finally(() => setLoading(false));
   }, [fetchPublicRequirements, fetchMyRequirements]);
 
-  // Open modal handler
+  // Active published count
+  const publishedCount = useMemo(
+    () => myRequirements.filter((r) => r.status === 'active' && r.isPublished !== false).length,
+    [myRequirements]
+  );
+
+  // Open modal handler (Add new)
   const handleOpenAddModal = () => {
     if (!userInfo || !userInfo.token) {
       navigate('/user/login', {
@@ -118,12 +129,7 @@ export default function RequirementsPage() {
       return;
     }
 
-    // Check frontend limit
-    if (myRequirements.length >= 2) {
-      alert("You can have a maximum of 2 active requirements at a time. Please remove one of your existing requirements before publishing another.");
-      return;
-    }
-
+    setEditingReqId(null);
     setSelectedType(null);
     setFormStep(1);
     setFormData({
@@ -137,6 +143,37 @@ export default function RequirementsPage() {
       achievements: '',
       additionalInfo: '',
       clips: '',
+      isPublished: publishedCount < 2,
+    });
+    setFormError('');
+    setSuccessMsg('');
+    setShowModal(true);
+  };
+
+  // Open modal handler (Edit existing requirement)
+  const handleOpenEditModal = (reqItem) => {
+    if (!userInfo || !userInfo.token) {
+      navigate('/user/login', {
+        state: { from: '/requirements', message: 'Please sign in to edit your requirement.' }
+      });
+      return;
+    }
+
+    setEditingReqId(reqItem._id);
+    setSelectedType(reqItem.type || 'PLAYER');
+    setFormStep(2);
+    setFormData({
+      device: reqItem.device || '',
+      role: reqItem.role || '',
+      availability: reqItem.availability || '',
+      playingTime: reqItem.playingTime || '',
+      age: reqItem.age || '',
+      experience: reqItem.experience || '',
+      contact: reqItem.contact || '',
+      achievements: reqItem.achievements || '',
+      additionalInfo: reqItem.additionalInfo || '',
+      clips: reqItem.clips || '',
+      isPublished: reqItem.isPublished !== false,
     });
     setFormError('');
     setSuccessMsg('');
@@ -165,13 +202,17 @@ export default function RequirementsPage() {
     }
   };
 
-  // Submit requirement
-  const handlePublish = async (e) => {
-    e.preventDefault();
+  // Submit requirement (Create or Edit, Publish or Save Draft)
+  const handleSaveRequirement = async (e, publishMode = true) => {
+    if (e && e.preventDefault) e.preventDefault();
     setFormError('');
 
-    if (myRequirements.length >= 2) {
-      setFormError("You can have a maximum of 2 active requirements at a time. Please remove one of your existing requirements before publishing another.");
+    const isEditing = Boolean(editingReqId);
+    const existingItem = isEditing ? myRequirements.find((r) => r._id === editingReqId) : null;
+    const isPromotingDraft = !isEditing || (existingItem && existingItem.isPublished === false);
+
+    if (publishMode && isPromotingDraft && publishedCount >= 2) {
+      setFormError("You can have a maximum of 2 published requirements at a time. You can save this as a Draft or unpublish/remove an existing requirement first.");
       return;
     }
 
@@ -212,30 +253,60 @@ export default function RequirementsPage() {
         availability: selectedType === 'PLAYER' ? formData.availability.trim() : '',
         playingTime: selectedType === 'TEAM' ? formData.playingTime.trim() : '',
         clips: selectedType === 'TEAM' ? formData.clips.trim() : '',
+        isPublished: publishMode,
       };
 
-      await axios.post(`${API_URL}/api/requirements`, payload, {
-        headers: authHeaders,
-      });
+      if (isEditing) {
+        const res = await axios.put(`${API_URL}/api/requirements/${editingReqId}`, payload, {
+          headers: authHeaders,
+        });
+        setSuccessMsg(res.data?.message || (publishMode ? 'Requirement updated and published!' : 'Requirement updated and saved as draft!'));
+      } else {
+        const res = await axios.post(`${API_URL}/api/requirements`, payload, {
+          headers: authHeaders,
+        });
+        setSuccessMsg(res.data?.message || (publishMode ? 'Requirement published successfully!' : 'Requirement saved as draft!'));
+      }
 
-      setSuccessMsg('Requirement published successfully!');
+      await Promise.all([fetchPublicRequirements(), fetchMyRequirements()]);
       setTimeout(() => {
         setShowModal(false);
+        setEditingReqId(null);
         setSuccessMsg('');
-        fetchPublicRequirements();
-        fetchMyRequirements();
-      }, 1000);
+      }, 700);
     } catch (err) {
-      const errorMsg = err.response?.data?.message || 'Failed to publish requirement. Please try again.';
+      const errorMsg = err.response?.data?.message || 'Failed to save requirement. Please try again.';
       setFormError(errorMsg);
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Publish or Move to Draft directly from My Requirements card
+  const handleTogglePublishOwn = async (reqItem) => {
+    const nextPublished = reqItem.isPublished === false;
+    if (nextPublished && publishedCount >= 2) {
+      alert('You can have a maximum of 2 published requirements at a time. Move another to draft or remove it first.');
+      return;
+    }
+    setTogglingId(reqItem._id);
+    try {
+      await axios.patch(
+        `${API_URL}/api/requirements/${reqItem._id}/publish`,
+        { isPublished: nextPublished },
+        { headers: authHeaders }
+      );
+      await Promise.all([fetchMyRequirements(), fetchPublicRequirements()]);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to update publish state.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   // Delete own requirement
   const handleDeleteOwn = async (reqId) => {
-    if (!window.confirm('Are you sure you want to remove this requirement? This will free up 1 slot for you to publish a new requirement.')) {
+    if (!window.confirm('Are you sure you want to remove this requirement?')) {
       return;
     }
 
@@ -243,27 +314,26 @@ export default function RequirementsPage() {
       await axios.delete(`${API_URL}/api/requirements/${reqId}`, {
         headers: authHeaders,
       });
-      fetchMyRequirements();
-      fetchPublicRequirements();
+      await Promise.all([fetchMyRequirements(), fetchPublicRequirements()]);
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to remove requirement.');
     }
   };
 
-  // Filtered public requirements (excluding current user's own from public list if already displayed at top)
+  // Filtered public requirements: display ALL active published requirements (no hiding owner's published posts)
   const filteredPublicList = useMemo(() => {
-    let list = publicRequirements;
-    if (userInfo && userInfo._id) {
-      list = list.filter((r) => {
-        const ownerId = typeof r.user === 'object' ? r.user?._id : r.user;
-        return String(ownerId) !== String(userInfo._id);
-      });
-    }
+    let list = Array.isArray(publicRequirements) ? publicRequirements : [];
+    const seen = new Set();
+    list = list.filter((r) => {
+      if (!r || !r._id || seen.has(r._id)) return false;
+      seen.add(r._id);
+      return true;
+    });
     if (activeFilter !== 'ALL') {
       list = list.filter((r) => r.type === activeFilter);
     }
     return list;
-  }, [publicRequirements, userInfo, activeFilter]);
+  }, [publicRequirements, activeFilter]);
 
   return (
     <div className="home-page-wrapper fade-in" style={{ minHeight: '100vh', paddingBottom: '5rem' }}>
@@ -343,12 +413,15 @@ export default function RequirementsPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Info size={14} color="#a855f7" />
-              <span>Your Active Requirements: <strong>{myRequirements.length} / 2</strong></span>
+              <span>
+                Published Requirements: <strong>{publishedCount} / 2</strong>
+                {myRequirements.length > publishedCount ? ` · ${myRequirements.length - publishedCount} draft(s)` : ''}
+              </span>
             </div>
-            {myRequirements.length >= 2 ? (
-              <span style={{ color: '#f87171', fontWeight: 700, fontSize: '0.7rem' }}>Limit Reached (2/2)</span>
+            {publishedCount >= 2 ? (
+              <span style={{ color: '#f87171', fontWeight: 700, fontSize: '0.7rem' }}>Publish Limit Reached (2/2)</span>
             ) : (
-              <span style={{ color: '#4ade80', fontWeight: 700, fontSize: '0.7rem' }}>{2 - myRequirements.length} slot available</span>
+              <span style={{ color: '#4ade80', fontWeight: 700, fontSize: '0.7rem' }}>{2 - publishedCount} publish slot available</span>
             )}
           </div>
         )}
@@ -360,7 +433,9 @@ export default function RequirementsPage() {
               <span style={{ background: '#7c3aed', color: '#fff', fontSize: '0.66rem', fontWeight: 900, padding: '2px 8px', borderRadius: '4px', letterSpacing: '0.5px' }}>
                 MY REQUIREMENTS
               </span>
-              <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>({myRequirements.length} active)</span>
+              <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                ({publishedCount} published{myRequirements.length - publishedCount > 0 ? `, ${myRequirements.length - publishedCount} draft` : ''})
+              </span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -369,6 +444,10 @@ export default function RequirementsPage() {
                   key={req._id}
                   item={req}
                   isOwner={true}
+                  currentUserId={userInfo?._id}
+                  toggling={togglingId === req._id}
+                  onEdit={() => handleOpenEditModal(req)}
+                  onTogglePublish={() => handleTogglePublishOwn(req)}
                   onDelete={() => handleDeleteOwn(req._id)}
                 />
               ))}
@@ -383,7 +462,7 @@ export default function RequirementsPage() {
           {/* Header & Filter Row */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '0.85rem' }}>
             <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#f3e8ff', letterSpacing: '0.5px' }}>
-              COMMUNITY REQUIREMENTS
+              COMMUNITY REQUIREMENTS ({filteredPublicList.length})
             </div>
 
             {/* Filter Chips */}
@@ -420,9 +499,10 @@ export default function RequirementsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {filteredPublicList.map((req) => (
                 <RequirementCard
-                  key={req._id}
+                  key={`pub_${req._id}`}
                   item={req}
                   isOwner={false}
+                  currentUserId={userInfo?._id}
                 />
               ))}
             </div>
@@ -517,14 +597,20 @@ export default function RequirementsPage() {
                 )}
                 <div>
                   <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#ffffff' }}>
-                    {formStep === 1
+                    {editingReqId
+                      ? `EDIT REQUIREMENT (${selectedType === 'PLAYER' ? 'PLAYER' : 'TEAM'})`
+                      : formStep === 1
                       ? 'What are you looking for?'
                       : selectedType === 'PLAYER'
                       ? 'LOOKING FOR PLAYER'
                       : 'LOOKING FOR TEAM'}
                   </h3>
                   <span style={{ fontSize: '0.7rem', color: '#a0a0c4' }}>
-                    {formStep === 1 ? 'Step 1 of 2: Select recruitment type' : 'Step 2 of 2: Fill in requirement details'}
+                    {editingReqId
+                      ? 'Update your requirement details below'
+                      : formStep === 1
+                      ? 'Step 1 of 2: Select recruitment type'
+                      : 'Step 2 of 2: Fill in requirement details'}
                   </span>
                 </div>
               </div>
@@ -661,7 +747,7 @@ export default function RequirementsPage() {
 
             {/* ── STEP 2: FORMS A & B ── */}
             {formStep === 2 && (
-              <form onSubmit={handlePublish} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <form onSubmit={(e) => handleSaveRequirement(e, true)} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {/* Notice */}
                 <div style={{ fontSize: '0.7rem', color: '#a0a0c4', background: 'rgba(124, 58, 237, 0.1)', padding: '6px 10px', borderRadius: '8px' }}>
                   Please fill in all details manually. No dummy values allowed.
@@ -821,27 +907,52 @@ export default function RequirementsPage() {
                   />
                 </div>
 
-                {/* Publish Button */}
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  style={{
-                    marginTop: '0.5rem',
-                    background: 'linear-gradient(135deg, #7c3aed 0%, #9333ea 50%, #a855f7 100%)',
-                    border: 'none',
-                    borderRadius: '10px',
-                    padding: '10px',
-                    color: '#ffffff',
-                    fontSize: '0.86rem',
-                    fontWeight: 800,
-                    letterSpacing: '0.5px',
-                    cursor: submitting ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 4px 16px rgba(124, 58, 237, 0.4)',
-                    opacity: submitting ? 0.7 : 1,
-                  }}
-                >
-                  {submitting ? 'Publishing...' : 'Publish Requirement'}
-                </button>
+                {/* Action Buttons: Save Draft & Publish */}
+                <div style={{ display: 'flex', gap: '0.55rem', marginTop: '0.5rem' }}>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={(e) => handleSaveRequirement(e, false)}
+                    style={{
+                      flex: 1,
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      border: '1px solid rgba(168, 85, 247, 0.4)',
+                      borderRadius: '10px',
+                      padding: '10px',
+                      color: '#cbd5e1',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: submitting ? 'not-allowed' : 'pointer',
+                      opacity: submitting ? 0.7 : 1,
+                    }}
+                  >
+                    Save as Draft
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    style={{
+                      flex: 2,
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #9333ea 50%, #a855f7 100%)',
+                      border: 'none',
+                      borderRadius: '10px',
+                      padding: '10px',
+                      color: '#ffffff',
+                      fontSize: '0.86rem',
+                      fontWeight: 800,
+                      letterSpacing: '0.5px',
+                      cursor: submitting ? 'not-allowed' : 'pointer',
+                      boxShadow: '0 4px 16px rgba(124, 58, 237, 0.4)',
+                      opacity: submitting ? 0.7 : 1,
+                    }}
+                  >
+                    {submitting
+                      ? 'Saving...'
+                      : editingReqId
+                      ? 'Save & Publish'
+                      : 'Publish Requirement'}
+                  </button>
+                </div>
               </form>
             )}
           </div>
@@ -855,8 +966,12 @@ export default function RequirementsPage() {
 // ──────────────────────────────────────────────
 // REQUIREMENT CARD COMPONENT
 // ──────────────────────────────────────────────
-function RequirementCard({ item, isOwner, onDelete }) {
+function RequirementCard({ item, isOwner, currentUserId, toggling, onEdit, onTogglePublish, onDelete }) {
   const isPlayer = item.type === 'PLAYER';
+  const isDraft = item.isPublished === false;
+  const isEdited = Boolean(item.isEdited);
+  const ownerId = typeof item.user === 'object' ? item.user?._id : item.user;
+  const isMineInPublic = !isOwner && currentUserId && ownerId && String(ownerId) === String(currentUserId);
   const ownerName = item.user?.teamName || (item.user?.registrationNumber ? `Rising #${item.user.registrationNumber}` : 'Competitive Player');
   const publishedDate = item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently';
 
@@ -869,7 +984,7 @@ function RequirementCard({ item, isOwner, onDelete }) {
     <div
       style={{
         background: 'linear-gradient(135deg, rgba(22, 13, 44, 0.95) 0%, rgba(11, 7, 24, 0.98) 100%)',
-        border: `1px solid ${isPlayer ? 'rgba(56, 189, 248, 0.35)' : 'rgba(232, 121, 249, 0.35)'}`,
+        border: `1px solid ${isDraft ? 'rgba(245, 158, 11, 0.45)' : isPlayer ? 'rgba(56, 189, 248, 0.35)' : 'rgba(232, 121, 249, 0.35)'}`,
         borderRadius: '14px',
         padding: '0.9rem',
         boxShadow: '0 4px 16px rgba(0, 0, 0, 0.35)',
@@ -885,15 +1000,17 @@ function RequirementCard({ item, isOwner, onDelete }) {
           left: 0,
           right: 0,
           height: '2px',
-          background: isPlayer
+          background: isDraft
+            ? 'linear-gradient(90deg, transparent, #f59e0b, transparent)'
+            : isPlayer
             ? 'linear-gradient(90deg, transparent, #38bdf8, transparent)'
             : 'linear-gradient(90deg, transparent, #e879f9, transparent)',
         }}
       />
 
       {/* Card Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '0.65rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <span
             style={{
               background: isPlayer ? 'rgba(56, 189, 248, 0.18)' : 'rgba(232, 121, 249, 0.18)',
@@ -909,34 +1026,130 @@ function RequirementCard({ item, isOwner, onDelete }) {
           >
             {isPlayer ? 'Looking for Player' : 'Looking for Team'}
           </span>
+
+          {isOwner && (
+            <span
+              style={{
+                background: isDraft ? 'rgba(245, 158, 11, 0.18)' : 'rgba(16, 185, 129, 0.18)',
+                color: isDraft ? '#fbbf24' : '#34d399',
+                border: `1px solid ${isDraft ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.45)'}`,
+                borderRadius: '6px',
+                padding: '2px 7px',
+                fontSize: '0.64rem',
+                fontWeight: 800,
+                letterSpacing: '0.4px',
+              }}
+            >
+              {isDraft ? 'DRAFT' : 'PUBLISHED'}
+            </span>
+          )}
+
+          {isEdited && (
+            <span
+              style={{
+                background: 'rgba(139, 92, 246, 0.2)',
+                color: '#c4b5fd',
+                border: '1px solid rgba(139, 92, 246, 0.45)',
+                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '0.62rem',
+                fontWeight: 800,
+              }}
+            >
+              EDITED
+            </span>
+          )}
+
+          {isMineInPublic && (
+            <span
+              style={{
+                background: 'rgba(124, 58, 237, 0.25)',
+                color: '#e9d5ff',
+                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '0.62rem',
+                fontWeight: 800,
+              }}
+            >
+              YOUR POST
+            </span>
+          )}
+
           <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
             📅 {publishedDate}
           </span>
         </div>
 
-        {/* Delete button if user's own */}
+        {/* Owner Action Buttons: Publish/Draft toggle + Edit + Remove */}
         {isOwner && (
-          <button
-            type="button"
-            onClick={onDelete}
-            style={{
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid rgba(239, 68, 68, 0.4)',
-              borderRadius: '6px',
-              padding: '3px 8px',
-              color: '#f87171',
-              fontSize: '0.7rem',
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              cursor: 'pointer',
-            }}
-            title="Remove your requirement"
-          >
-            <Trash2 size={13} />
-            <span>Remove</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              disabled={toggling}
+              onClick={onTogglePublish}
+              style={{
+                background: isDraft ? 'rgba(16, 185, 129, 0.18)' : 'rgba(245, 158, 11, 0.12)',
+                border: `1px solid ${isDraft ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.4)'}`,
+                borderRadius: '6px',
+                padding: '3px 8px',
+                color: isDraft ? '#34d399' : '#fbbf24',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: toggling ? 'not-allowed' : 'pointer',
+              }}
+              title={isDraft ? 'Publish requirement publicly' : 'Move requirement to drafts'}
+            >
+              <Send size={12} />
+              <span>{toggling ? '...' : (isDraft ? 'Publish' : 'Unpublish')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onEdit}
+              style={{
+                background: 'rgba(124, 58, 237, 0.2)',
+                border: '1px solid rgba(168, 85, 247, 0.45)',
+                borderRadius: '6px',
+                padding: '3px 8px',
+                color: '#c4b5fd',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+              }}
+              title="Edit your requirement"
+            >
+              <Edit2 size={12} />
+              <span>Edit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onDelete}
+              style={{
+                background: 'rgba(239, 68, 68, 0.15)',
+                border: '1px solid rgba(239, 68, 68, 0.4)',
+                borderRadius: '6px',
+                padding: '3px 8px',
+                color: '#f87171',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+              }}
+              title="Remove your requirement"
+            >
+              <Trash2 size={12} />
+              <span>Remove</span>
+            </button>
+          </div>
         )}
       </div>
 

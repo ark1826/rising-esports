@@ -398,11 +398,17 @@ const AdminDashboard = () => {
     }
     setAssigningTeam(true);
     try {
+      const selectedTeam = availableTeams.find(
+        (t) => String(t.teamId || t._id) === String(assignTeamForm.userId) || String(t._id) === String(assignTeamForm.userId)
+      );
       await axios.post(
         `${apiUrl}/api/slots/${teamAssignModal.slot._id}/teams`,
         {
-          userId: assignTeamForm.userId,
-          dropLocation: assignTeamForm.dropLocation.trim()
+          userId: selectedTeam?.userId || selectedTeam?._id || assignTeamForm.userId,
+          ...(selectedTeam?.teamId ? { teamId: selectedTeam.teamId } : {}),
+          dropLocations: assignTeamForm.dropLocation.trim()
+            ? { erangel: assignTeamForm.dropLocation.trim() }
+            : {}
         },
         config
       );
@@ -536,7 +542,6 @@ const AdminDashboard = () => {
           category: s.category || 'SCRIMS',
           lobby: s.lobby || 'LOBBY 1',
           date: s.date || '',
-          timing: s.timing || '',
           mode: s.mode || 'Squad TPP',
           maxTeams: s.maxTeams ?? 19,
           teams: s.teams || '',
@@ -548,6 +553,9 @@ const AdminDashboard = () => {
           roomId: s.roomId || '',
           roomPassword: s.roomPassword || '',
           note: s.note || '',
+          info: s.info ?? '',
+          description: s.description || '',
+          rules: s.rules || '',
           whatsappLink: s.whatsappLink || s.customLink || '',
           customLink: s.customLink || s.whatsappLink || '',
         };
@@ -578,6 +586,21 @@ const AdminDashboard = () => {
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   };
 
+  const toIsoDateInputValue = (dateVal) => {
+    if (!dateVal) return new Date().toISOString().split('T')[0];
+    const s = String(dateVal).trim();
+    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    const parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    return new Date().toISOString().split('T')[0];
+  };
+
   const getUpcomingDayDate = (targetDayOfWeek) => {
     const now = new Date();
     const currentDay = now.getDay();
@@ -592,34 +615,34 @@ const AdminDashboard = () => {
     if (!slot) return false;
     if (!dateIsoStr) return true;
 
-    if (slot.slotTime) {
-      const d = new Date(slot.slotTime);
-      if (!isNaN(d.getTime())) {
-        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        if (iso === dateIsoStr) return true;
+    const sDate = String(slot.date || '').trim();
+    if (sDate) {
+      if (sDate.includes(dateIsoStr)) return true;
+
+      const targetDate = new Date(dateIsoStr + 'T00:00:00');
+      if (!isNaN(targetDate.getTime())) {
+        const day = targetDate.getDate();
+        const monthShort = targetDate.toLocaleDateString('en-US', { month: 'short' }).toLowerCase();
+        const monthLong = targetDate.toLocaleDateString('en-US', { month: 'long' }).toLowerCase();
+        const sLower = sDate.toLowerCase();
+
+        if (sLower.includes(`${day} ${monthShort}`) || sLower.includes(`${day} ${monthLong}`)) {
+          return true;
+        }
+
+        const parsed = new Date(sDate);
+        if (!isNaN(parsed.getTime())) {
+          const parsedIso = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+          if (parsedIso === dateIsoStr) return true;
+        }
       }
     }
 
-    const sDate = String(slot.date || '').trim();
-    if (!sDate) return false;
-
-    if (sDate.includes(dateIsoStr)) return true;
-
-    const targetDate = new Date(dateIsoStr + 'T00:00:00');
-    if (!isNaN(targetDate.getTime())) {
-      const day = targetDate.getDate();
-      const monthShort = targetDate.toLocaleDateString('en-US', { month: 'short' }).toLowerCase();
-      const monthLong = targetDate.toLocaleDateString('en-US', { month: 'long' }).toLowerCase();
-      const sLower = sDate.toLowerCase();
-
-      if (sLower.includes(`${day} ${monthShort}`) || sLower.includes(`${day} ${monthLong}`)) {
-        return true;
-      }
-
-      const parsed = new Date(sDate);
-      if (!isNaN(parsed.getTime())) {
-        const parsedIso = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
-        if (parsedIso === dateIsoStr) return true;
+    if (slot.slotTime) {
+      const d = new Date(slot.slotTime);
+      if (!isNaN(d.getTime())) {
+        const istIso = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        if (istIso === dateIsoStr) return true;
       }
     }
 
@@ -864,6 +887,7 @@ const AdminDashboard = () => {
         registrationOpenTime: item.registrationOpenTime || '',
         registrationCloseTime: item.registrationCloseTime || '',
         description: item.description || '',
+        info: item.info ?? '',
         rules: item.rules || '',
         maps: Array.isArray(item.maps) ? item.maps.join(', ') : (item.maps || 'ERANGEL, RONDO, MIRAMAR'),
         scheduleMatches: matches,
@@ -880,7 +904,7 @@ const AdminDashboard = () => {
       setEditingItem(null);
       const presetKey = typeof presetOrItem === 'string' ? presetOrItem : 'today';
       const presetData = generateSlotPreset(presetKey, todaySlotsDate);
-      setFormData(presetData);
+      setFormData({ ...presetData, info: presetData.info || '' });
       setShowModal(true);
     }
   };
@@ -891,6 +915,7 @@ const AdminDashboard = () => {
       roomId: formData.roomId,
       roomPassword: formData.roomPassword,
       whatsappLink: formData.whatsappLink,
+      info: formData.info,
     };
     const newPreset = generateSlotPreset(newPresetKey, todaySlotsDate);
     setFormData(prev => ({
@@ -899,6 +924,7 @@ const AdminDashboard = () => {
       roomId: currentCustom.roomId || newPreset.roomId,
       roomPassword: currentCustom.roomPassword || newPreset.roomPassword,
       whatsappLink: currentCustom.whatsappLink || newPreset.whatsappLink,
+      info: currentCustom.info || newPreset.info || '',
     }));
   };
 
@@ -923,7 +949,7 @@ const AdminDashboard = () => {
           { rank: '#5', prize: 'FREE' },
         ],
       }));
-    } else if (preset === 'winner') {
+    } else if (preset === 'winner' || preset === 'firstOnly') {
       setFormData(prev => ({
         ...prev,
         prizeDistribution: [
@@ -995,7 +1021,7 @@ const AdminDashboard = () => {
       }
     } else {
       if (activeTab === 'rankings') {
-        setFormData({ rank: rankings.length + 1, teamName: '', teamTag: '', logo: '', totalMatches: 0, placePoints: 0, finishes: 0, wwcd: 0, totalPoints: 0 });
+        setFormData({ rank: rankings.length + 1, teamName: '', teamTag: '', logo: '', drops: 0, totalMatches: 0, placePoints: 0, finishes: 0, wwcd: 0, totalPoints: 0 });
       } else if (activeTab === 'announcements') {
         setFormData({ title: 'Official Announcement', content: '', isActive: true, priority: 1, author: 'Rising Admin' });
       } else if (activeTab === 'matches') {
@@ -1227,21 +1253,36 @@ const AdminDashboard = () => {
     try {
       let payload;
       if (activeTab === 'slots' || activeTab === 'todayslots') {
-        const slotTiming = (formData.timing || formData.scheduleMatches?.[0]?.time || '').trim();
-        if (!slotTiming) {
-          alert('Slot Timing is required (e.g. 2:00 PM)');
+        const cleanedMatches = (formData.scheduleMatches || [])
+          .map((m, idx) => ({
+            matchNumber: m.matchNumber || idx + 1,
+            label: (m.label || `MATCH ${idx + 1}`).trim(),
+            time: (m.time || '').trim(),
+            map: (m.map || '').trim().toUpperCase(),
+          }))
+          .filter(m => m.time);
+
+        if (cleanedMatches.length === 0) {
+          alert('Please enter at least one match time in the Schedule section (e.g. 02:00 PM).');
           setIsSubmitting(false);
           return;
         }
-        const updatedMatches = (formData.scheduleMatches && formData.scheduleMatches.length > 0)
-          ? formData.scheduleMatches.map((m, idx) => (idx === 0 ? { ...m, time: slotTiming } : m))
-          : [{ matchNumber: 1, label: 'MATCH 1', time: slotTiming }];
+
+        if (!formData.date || !String(formData.date).trim()) {
+          alert('Please select a Scheduled Date for the slot.');
+          setIsSubmitting(false);
+          return;
+        }
+
+        const primaryTiming = cleanedMatches[0].time;
+        const waOrCustom = (formData.whatsappLink || formData.customLink || '').trim();
 
         payload = {
           ...formData,
           category: formData.category || 'SCRIMS',
           lobby: formData.lobby || 'LOBBY 1',
-          timing: slotTiming,
+          date: String(formData.date).trim(),
+          timing: primaryTiming,
           price: Number(formData.price ?? formData.entryFee ?? 0),
           entryFee: Number(formData.entryFee ?? formData.price ?? 0),
           prizePoolTotal: Number(formData.prizePoolTotal || 0),
@@ -1250,15 +1291,16 @@ const AdminDashboard = () => {
           registrationStatus: formData.registrationStatus || 'Open',
           registrationOpenTime: formData.registrationOpenTime || '',
           registrationCloseTime: formData.registrationCloseTime || '',
+          info: (formData.info || '').trim(),
           description: formData.description || '',
           rules: formData.rules || '',
           maps: typeof formData.maps === 'string'
             ? formData.maps.split(',').map(map => map.trim().toUpperCase()).filter(Boolean)
             : formData.maps || ['ERANGEL', 'RONDO', 'MIRAMAR'],
-          scheduleMatches: updatedMatches,
+          scheduleMatches: cleanedMatches,
           prizeDistribution: formData.prizeDistribution || [],
-          customLink: formData.customLink || formData.whatsappLink || '',
-          whatsappLink: formData.whatsappLink || formData.customLink || '',
+          customLink: waOrCustom,
+          whatsappLink: waOrCustom,
         };
       } else if (activeTab === 'tournaments') {
         payload = { ...formData, prizePool: Number(formData.prizePool || 0), entryFee: Number(formData.entryFee || 0) };
@@ -1559,26 +1601,34 @@ const AdminDashboard = () => {
     setEditorSaving(prev => ({ ...prev, [slotId]: true }));
     try {
       const data = editorData[slotId] || {};
-      const slotTiming = (data.timing || data.scheduleMatches?.[0]?.time || '').trim();
-      const updatedMatches = (data.scheduleMatches && data.scheduleMatches.length > 0)
-        ? data.scheduleMatches.map((m, idx) => (idx === 0 && slotTiming ? { ...m, time: slotTiming } : m))
-        : (slotTiming ? [{ matchNumber: 1, label: 'MATCH 1', time: slotTiming }] : []);
+      const cleanedMatches = (data.scheduleMatches || [])
+        .map((m, idx) => ({
+          matchNumber: m.matchNumber || idx + 1,
+          label: (m.label || `MATCH ${idx + 1}`).trim(),
+          time: (m.time || '').trim(),
+          map: (m.map || '').trim().toUpperCase(),
+        }))
+        .filter(m => m.time);
+
+      const derivedTiming = cleanedMatches[0]?.time || (data.timing || '').trim();
+      const waOrCustom = (data.whatsappLink || data.customLink || '').trim();
 
       const payload = {
         ...data,
         category: data.category || 'SCRIMS',
         lobby: data.lobby || 'LOBBY 1',
-        timing: slotTiming,
+        timing: derivedTiming,
+        info: (data.info ?? '').trim(),
         entryFee: Number(data.entryFee ?? data.price ?? 0),
         price: Number(data.price ?? data.entryFee ?? 0),
         maxTeams: Number(data.maxTeams ?? 19),
         maps: typeof data.maps === 'string'
           ? data.maps.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
           : data.maps,
-        scheduleMatches: updatedMatches,
+        scheduleMatches: cleanedMatches,
         prizeDistribution: data.prizeDistribution || [],
-        customLink: data.customLink || data.whatsappLink || '',
-        whatsappLink: data.whatsappLink || data.customLink || '',
+        customLink: waOrCustom,
+        whatsappLink: waOrCustom,
       };
 
       await axios.put(`${apiUrl}/api/slots/${slotId}`, payload, config);
@@ -1997,6 +2047,7 @@ const AdminDashboard = () => {
                       <th>WWCD</th>
                       <th>Place Pts</th>
                       <th>Finishes</th>
+                      <th>Drops</th>
                       <th>Total Points</th>
                       <th>Actions</th>
                     </tr>
@@ -2005,16 +2056,26 @@ const AdminDashboard = () => {
                     {rankings.map(team => (
                       <tr key={team._id}>
                         <td>#{team.rank}</td>
-                        <td>{team.teamName} {team.teamTag ? `[${team.teamTag}]` : ''}</td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            {team.logo && (
+                              <img src={team.logo} alt={team.teamName} style={{ width: '24px', height: '24px', borderRadius: '6px', objectFit: 'cover' }} />
+                            )}
+                            <span>{team.teamName} {team.teamTag ? `[${team.teamTag}]` : ''}</span>
+                          </div>
+                        </td>
                         <td>{team.totalMatches || 0}</td>
                         <td>{team.wwcd || 0}</td>
                         <td>{team.placePoints != null ? team.placePoints : Math.max(0, (team.totalPoints || 0) - (team.finishes || 0))}</td>
                         <td>{team.finishes || 0}</td>
+                        <td>{team.drops ?? 0}</td>
                         <td style={{ fontWeight: 800, color: '#c084fc' }}>{team.totalPoints || 0}</td>
                         <td>
-                          <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                             <button className="action-btn edit-btn" onClick={() => handleOpenModal(team)}><Edit2 size={14} /></button>
-                            <button className="action-btn delete-btn" onClick={() => handleDelete(team._id)}><Trash2 size={14} /></button>
+                            {!String(team._id || '').startsWith('team_') && !String(team._id || '').startsWith('user_') && (
+                              <button className="action-btn delete-btn" onClick={() => handleDelete(team._id)}><Trash2 size={14} /></button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2406,11 +2467,36 @@ const AdminDashboard = () => {
                                     fontSize: '0.7rem',
                                     fontWeight: 700,
                                     cursor: 'pointer',
+                                    display: 'inline-block',
                                   }}
                                   title="Click to toggle status"
                                 >
                                   {req.status === 'active' ? 'Active' : 'Inactive'}
                                 </span>
+                                <div style={{ marginTop: '4px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                  <span style={{
+                                    fontSize: '0.62rem',
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                    fontWeight: 800,
+                                    background: req.isPublished === false ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                                    color: req.isPublished === false ? '#fbbf24' : '#34d399',
+                                  }}>
+                                    {req.isPublished === false ? 'DRAFT' : 'PUBLISHED'}
+                                  </span>
+                                  {req.isEdited && (
+                                    <span style={{
+                                      fontSize: '0.62rem',
+                                      padding: '1px 6px',
+                                      borderRadius: '4px',
+                                      fontWeight: 800,
+                                      background: 'rgba(139, 92, 246, 0.2)',
+                                      color: '#c4b5fd',
+                                    }}>
+                                      EDITED
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td style={{ fontSize: '0.72rem', color: '#94a3b8', whiteSpace: 'nowrap' }}>
                                 {req.createdAt ? new Date(req.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'N/A'}
@@ -3678,7 +3764,7 @@ const AdminDashboard = () => {
                                     <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '800', color: '#fff' }}>{slot.matchName || 'Match Slot'}</h3>
                                     <span style={{ background: 'rgba(139,92,246,0.2)', border: '1px solid rgba(139,92,246,0.4)', borderRadius: '5px', padding: '0.1rem 0.45rem', fontSize: '0.67rem', fontWeight: '700', color: '#c084fc' }}>{slot.category || 'SCRIMS'}</span>
                                     <span style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: '5px', padding: '0.1rem 0.45rem', fontSize: '0.67rem', fontWeight: '700', color: '#10b981' }}>{slot.lobby || 'LOBBY 1'}</span>
-                                    <span style={{ fontSize: '0.77rem', color: '#94a3b8' }}>{slot.timing || 'TBA'}</span>
+                                    <span style={{ fontSize: '0.77rem', color: '#94a3b8' }}>📅 {slot.date || 'Today'} • ⏰ {slot.scheduleMatches?.[0]?.time || slot.timing || 'TBA'}</span>
                                   </div>
                                   <div style={{ display: 'flex', gap: '0.4rem' }}>
                                     <button
@@ -3736,7 +3822,19 @@ const AdminDashboard = () => {
                                       <input type="text" value={ed.roomId || ''} onChange={e => handleEditorFieldChange(slotId, 'roomId', e.target.value)} placeholder="Room ID" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.22)', borderRadius: '6px', color: '#fff', padding: '0.38rem 0.55rem', fontSize: '0.8rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
                                       <input type="text" value={ed.roomPassword || ''} onChange={e => handleEditorFieldChange(slotId, 'roomPassword', e.target.value)} placeholder="Password" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.22)', borderRadius: '6px', color: '#fff', padding: '0.38rem 0.55rem', fontSize: '0.8rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
                                     </div>
-                                    <input type="text" value={ed.note || ''} onChange={e => handleEditorFieldChange(slotId, 'note', e.target.value)} placeholder="Note / Instructions" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.22)', borderRadius: '6px', color: '#fff', padding: '0.38rem 0.55rem', fontSize: '0.8rem', outline: 'none', width: '100%', boxSizing: 'border-box', marginBottom: '0.5rem' }} />
+                                    <input type="text" value={ed.note || ''} onChange={e => handleEditorFieldChange(slotId, 'note', e.target.value)} placeholder="ID/Password Note" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.22)', borderRadius: '6px', color: '#fff', padding: '0.38rem 0.55rem', fontSize: '0.8rem', outline: 'none', width: '100%', boxSizing: 'border-box', marginBottom: '0.5rem' }} />
+                                    <div style={{ marginBottom: '0.5rem' }}>
+                                      <label style={{ fontSize: '0.68rem', color: '#c4b5fd', display: 'block', marginBottom: '0.2rem', fontWeight: '700' }}>
+                                        ℹ️ Slot Information / Instructions (Shown on Info button)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        value={ed.info || ''}
+                                        onChange={e => handleEditorFieldChange(slotId, 'info', e.target.value)}
+                                        placeholder="Bring your own equipment. Reporting time is 15 minutes before the scheduled match."
+                                        style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.22)', borderRadius: '6px', color: '#fff', padding: '0.38rem 0.55rem', fontSize: '0.8rem', outline: 'none', width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
+                                      />
+                                    </div>
                                     <div style={{ marginBottom: '0.6rem' }}>
                                       <label style={{ fontSize: '0.68rem', color: '#a78bfa', display: 'block', marginBottom: '0.2rem', fontWeight: '700' }}>
                                         🔗 Slot Link (WhatsApp / Discord / Custom URL)
@@ -4072,13 +4170,13 @@ const AdminDashboard = () => {
                               <select
                                 value={dropDetailForm.teamId}
                                 onChange={(e) => {
-                                  const tId = e.target.value;
-                                  const teamObj = availableTeams.find(t => String(t._id) === String(tId));
+                                  const selectedVal = e.target.value;
+                                  const teamObj = availableTeams.find(t => String(t.userId || t._id) === String(selectedVal));
                                   setDropDetailForm(p => ({
                                     ...p,
-                                    teamId: tId,
+                                    teamId: teamObj?.userId || selectedVal,
                                     teamName: teamObj?.teamName || '',
-                                    dropLocation: p.dropLocation || (teamObj?.dropLocations?.erangel || '')
+                                    dropLocation: p.dropLocation || (teamObj?.dropLocations?.erangel || teamObj?.erangelDrop || '')
                                   }));
                                 }}
                                 required
@@ -4086,7 +4184,7 @@ const AdminDashboard = () => {
                               >
                                 <option value="">-- Select Registered Team --</option>
                                 {availableTeams.map(t => (
-                                  <option key={t._id} value={t._id}>
+                                  <option key={t.teamId || t._id} value={t.userId || t._id}>
                                     {t.teamName} (Rising ID: #{t.registrationNumber || 'N/A'})
                                   </option>
                                 ))}
@@ -4285,17 +4383,17 @@ const AdminDashboard = () => {
                       <select
                         value={assignTeamForm.userId}
                         onChange={(e) => {
-                          const uId = e.target.value;
-                          const selTeam = availableTeams.find(t => String(t._id) === String(uId));
-                          const defaultDrop = selTeam?.dropLocations?.erangel || '';
-                          setAssignTeamForm(p => ({ ...p, userId: uId, dropLocation: p.dropLocation || defaultDrop }));
+                          const selectedId = e.target.value;
+                          const selTeam = availableTeams.find(t => String(t.teamId || t._id) === String(selectedId));
+                          const defaultDrop = selTeam?.dropLocations?.erangel || selTeam?.erangelDrop || '';
+                          setAssignTeamForm(p => ({ ...p, userId: selectedId, dropLocation: p.dropLocation || defaultDrop }));
                         }}
                         required
                         style={{ width: '100%', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(139,92,246,0.35)', borderRadius: '8px', color: '#fff', padding: '0.65rem 0.75rem', fontSize: '0.88rem', outline: 'none' }}
                       >
                         <option value="">-- Choose a registered team --</option>
                         {availableTeams.map(team => (
-                          <option key={team._id} value={team._id}>
+                          <option key={team.teamId || team._id} value={team.teamId || team._id}>
                             {team.teamName} {team.teamTag ? `[${team.teamTag}]` : ''} — Rising ID: #{team.registrationNumber || 'N/A'} {team.phone ? `(${team.phone})` : ''}
                           </option>
                         ))}
@@ -4646,27 +4744,15 @@ const AdminDashboard = () => {
                               />
                             </div>
                             <div className="se-field">
-                              <label>Date</label>
+                              <label>Scheduled Date</label>
                               <input
-                                type="text"
-                                value={ed.date || ''}
-                                onChange={(e) => handleEditorFieldChange(slot._id, 'date', e.target.value)}
-                                placeholder="e.g. 23 Sep 2026"
-                              />
-                            </div>
-                            <div className="se-field">
-                              <label>Slot Timing</label>
-                              <input
-                                type="text"
-                                value={ed.timing || ''}
+                                type="date"
+                                value={toIsoDateInputValue(ed.date)}
                                 onChange={(e) => {
-                                  const val = e.target.value;
-                                  handleEditorFieldChange(slot._id, 'timing', val);
-                                  if (ed.scheduleMatches && ed.scheduleMatches.length > 0) {
-                                    handleEditorScheduleChange(slot._id, 0, 'time', val);
+                                  if (e.target.value) {
+                                    handleEditorFieldChange(slot._id, 'date', formatDateForSlot(new Date(e.target.value + 'T00:00:00')));
                                   }
                                 }}
-                                placeholder="e.g. 2:00 PM"
                               />
                             </div>
                           </div>
@@ -4710,11 +4796,11 @@ const AdminDashboard = () => {
                             </div>
                           </div>
 
-                          {/* ── Schedule (Matches) ── */}
+                          {/* ── Schedule (Single Source of Truth for Match Timing) ── */}
                           <div className="se-subpanel" style={{ marginTop: '1.2rem' }}>
                             <div className="se-subpanel-header">
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#c084fc', fontWeight: '700', fontSize: '0.88rem' }}>
-                                <Clock size={16} /> SCHEDULE MATCHES
+                                <Clock size={16} /> SCHEDULE (DATE &amp; MATCH TIMING)
                               </div>
                               <button
                                 type="button"
@@ -4838,7 +4924,7 @@ const AdminDashboard = () => {
                               </div>
                               <div className="se-field">
                                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#a78bfa', fontWeight: '700' }}>
-                                  🔗 Slot / Match Link (WhatsApp / Discord / Custom URL)
+                                  🔗 WhatsApp / Slot Match Link
                                 </label>
                                 <input
                                   type="url"
@@ -4850,6 +4936,18 @@ const AdminDashboard = () => {
                                   placeholder="https://chat.whatsapp.com/... or https://discord.gg/..."
                                 />
                               </div>
+                            </div>
+                            <div className="se-field" style={{ marginTop: '0.8rem' }}>
+                              <label style={{ color: '#c4b5fd', fontWeight: '700' }}>
+                                ℹ️ Slot Information / Instructions (Shown on Info button)
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={ed.info || ''}
+                                onChange={(e) => handleEditorFieldChange(slot._id, 'info', e.target.value)}
+                                placeholder="e.g. Bring your own equipment. Reporting time is 15 minutes before the scheduled match."
+                                style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', color: '#fff', padding: '0.55rem', resize: 'vertical' }}
+                              />
                             </div>
                           </div>
 
@@ -4925,6 +5023,10 @@ const AdminDashboard = () => {
                     <div className="form-group">
                       <label>Finishes (Kills)</label>
                       <input type="number" value={formData.finishes || 0} onChange={e => setFormData({ ...formData, finishes: e.target.value })} />
+                    </div>
+                    <div className="form-group">
+                      <label>Drops</label>
+                      <input type="number" min="0" value={formData.drops || 0} onChange={e => setFormData({ ...formData, drops: e.target.value })} />
                     </div>
                     <div className="form-group">
                       <label>Total Points</label>
@@ -5164,11 +5266,10 @@ const AdminDashboard = () => {
                               setFormData(prev => ({
                                 ...prev,
                                 matchName: preset.name,
-                                timing: preset.time,
                                 scheduleMatches: [
-                                  { label: 'MATCH 1 (ERANGEL)', time: preset.time },
-                                  { label: 'MATCH 2 (RONDO)', time: '02:00 PM' },
-                                  { label: 'MATCH 3 (MIRAMAR)', time: '03:00 PM' }
+                                  { matchNumber: 1, label: 'MATCH 1 (ERANGEL)', time: preset.time, map: 'ERANGEL' },
+                                  { matchNumber: 2, label: 'MATCH 2 (RONDO)', time: '02:00 PM', map: 'RONDO' },
+                                  { matchNumber: 3, label: 'MATCH 3 (MIRAMAR)', time: '03:00 PM', map: 'MIRAMAR' }
                                 ]
                               }));
                             }}
@@ -5226,101 +5327,6 @@ const AdminDashboard = () => {
                             }}
                           >
                             {l}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <label style={{ margin: 0 }}>Scheduled Date *</label>
-                        <div style={{ display: 'flex', gap: '0.3rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => setFormData(prev => ({ ...prev, date: formatDateForSlot(new Date()) }))}
-                            style={{
-                              background: 'rgba(168, 85, 247, 0.15)',
-                              border: '1px solid rgba(168, 85, 247, 0.4)',
-                              color: '#c084fc',
-                              fontSize: '0.7rem',
-                              fontWeight: 600,
-                              padding: '1px 7px',
-                              borderRadius: '4px',
-                              cursor: 'pointer'
-                            }}
-                            title="Set date to today"
-                          >
-                            📅 Today
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const tm = new Date();
-                              tm.setDate(tm.getDate() + 1);
-                              setFormData(prev => ({ ...prev, date: formatDateForSlot(tm) }));
-                            }}
-                            style={{
-                              background: 'rgba(255, 255, 255, 0.06)',
-                              border: '1px solid rgba(255, 255, 255, 0.15)',
-                              color: '#94a3b8',
-                              fontSize: '0.7rem',
-                              fontWeight: 600,
-                              padding: '1px 7px',
-                              borderRadius: '4px',
-                              cursor: 'pointer'
-                            }}
-                            title="Set date to tomorrow"
-                          >
-                            Tomorrow
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={formData.date || ''}
-                        onChange={e => setFormData({ ...formData, date: e.target.value })}
-                        placeholder="e.g. 10 Oct 2026"
-                        required
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label>Slot Timing * (Asia/Kolkata IST)</label>
-                      <input
-                        type="text"
-                        value={formData.timing || ''}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setFormData(prev => {
-                            const sm = [...(prev.scheduleMatches || [])];
-                            if (sm.length > 0) sm[0] = { ...sm[0], time: val };
-                            return { ...prev, timing: val, scheduleMatches: sm };
-                          });
-                        }}
-                        placeholder="e.g. 02:00 PM"
-                        required
-                      />
-                      <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
-                        {['01:00 PM', '03:00 PM', '07:00 PM', '09:00 PM'].map(t => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => {
-                              setFormData(prev => {
-                                const sm = [...(prev.scheduleMatches || [])];
-                                if (sm.length > 0) sm[0] = { ...sm[0], time: t };
-                                return { ...prev, timing: t, scheduleMatches: sm };
-                              });
-                            }}
-                            style={{
-                              background: formData.timing === t ? 'rgba(124, 58, 237, 0.4)' : 'rgba(255, 255, 255, 0.05)',
-                              border: `1px solid ${formData.timing === t ? '#a855f7' : 'rgba(255, 255, 255, 0.1)'}`,
-                              color: formData.timing === t ? '#fff' : '#94a3b8',
-                              fontSize: '0.72rem',
-                              padding: '2px 8px',
-                              borderRadius: '5px',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {t}
                           </button>
                         ))}
                       </div>
@@ -5386,7 +5392,7 @@ const AdminDashboard = () => {
                         ))}
                       </div>
                     </div>
-                    <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                    <div className="form-group">
                       <label>Total Slots / Max Teams *</label>
                       <input
                         type="number"
@@ -5416,13 +5422,32 @@ const AdminDashboard = () => {
                         ))}
                       </div>
                     </div>
+                    <div className="form-group">
+                      <label>WhatsApp Group Link</label>
+                      <input
+                        type="url"
+                        value={formData.whatsappLink || formData.customLink || ''}
+                        onChange={e => setFormData({ ...formData, whatsappLink: e.target.value, customLink: e.target.value })}
+                        placeholder="https://chat.whatsapp.com/..."
+                      />
+                    </div>
+                    <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                      <label>Slot Information / Instructions (Shown on Info button)</label>
+                      <textarea
+                        rows={2}
+                        value={formData.info || ''}
+                        onChange={e => setFormData({ ...formData, info: e.target.value })}
+                        placeholder="e.g. Bring your own equipment. Reporting time is 15 minutes before the scheduled match."
+                        style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(139,92,246,0.35)', borderRadius: '8px', color: '#fff', padding: '0.65rem', resize: 'vertical' }}
+                      />
+                    </div>
                   </div>
 
-                  {/* Schedule Matches */}
+                  {/* Schedule: Single Source of Truth for Date & Timing */}
                   <div className="se-subpanel" style={{ marginTop: '1.2rem' }}>
-                    <div className="se-subpanel-header">
+                    <div className="se-subpanel-header" style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#c084fc', fontWeight: '700', fontSize: '0.88rem' }}>
-                        <Clock size={16} /> SCHEDULE MATCHES
+                        <Clock size={16} /> SCHEDULE (DATE &amp; MATCH TIMING) *
                       </div>
                       <button
                         type="button"
@@ -5432,6 +5457,114 @@ const AdminDashboard = () => {
                         + Add Match
                       </button>
                     </div>
+
+                    {/* Scheduled Date Picker inside Schedule */}
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.6rem',
+                      padding: '0.6rem 0.75rem',
+                      marginBottom: '0.75rem',
+                      background: 'rgba(139, 92, 246, 0.08)',
+                      border: '1px solid rgba(139, 92, 246, 0.22)',
+                      borderRadius: '10px',
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#e2e8f0', margin: 0 }}>
+                          📅 Slot Date *:
+                        </label>
+                        <input
+                          type="date"
+                          value={toIsoDateInputValue(formData.date)}
+                          onChange={e => {
+                            if (e.target.value) {
+                              setFormData(prev => ({
+                                ...prev,
+                                date: formatDateForSlot(new Date(e.target.value + 'T00:00:00')),
+                              }));
+                            }
+                          }}
+                          required
+                          style={{
+                            background: 'rgba(12, 8, 26, 0.9)',
+                            border: '1px solid rgba(168, 85, 247, 0.45)',
+                            borderRadius: '6px',
+                            color: '#ffffff',
+                            padding: '0.35rem 0.6rem',
+                            fontSize: '0.82rem',
+                          }}
+                        />
+                        <span style={{ fontSize: '0.76rem', color: '#c084fc', fontWeight: 700 }}>
+                          {formData.date || formatDateForSlot(new Date())}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => setFormData(prev => ({ ...prev, date: formatDateForSlot(new Date()) }))}
+                          style={{
+                            background: 'rgba(168, 85, 247, 0.2)',
+                            border: '1px solid rgba(168, 85, 247, 0.45)',
+                            color: '#e9d5ff',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: '5px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Today
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tm = new Date();
+                            tm.setDate(tm.getDate() + 1);
+                            setFormData(prev => ({ ...prev, date: formatDateForSlot(tm) }));
+                          }}
+                          style={{
+                            background: 'rgba(255, 255, 255, 0.06)',
+                            border: '1px solid rgba(255, 255, 255, 0.18)',
+                            color: '#cbd5e1',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: '5px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Tomorrow
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Quick Start Time (Match 1):</span>
+                      {['01:00 PM', '03:00 PM', '06:00 PM', '07:00 PM', '09:00 PM'].map(t => {
+                        const firstTime = formData.scheduleMatches?.[0]?.time;
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => handleModalScheduleChange(0, 'time', t)}
+                            style={{
+                              background: firstTime === t ? 'rgba(124, 58, 237, 0.45)' : 'rgba(255, 255, 255, 0.05)',
+                              border: `1px solid ${firstTime === t ? '#a855f7' : 'rgba(255, 255, 255, 0.12)'}`,
+                              color: firstTime === t ? '#fff' : '#94a3b8',
+                              fontSize: '0.7rem',
+                              padding: '2px 8px',
+                              borderRadius: '5px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {t}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <div className="se-items-row">
                       {(formData.scheduleMatches || []).map((m, mIdx) => (
                         <div key={mIdx} className="se-match-item-card">
@@ -5447,7 +5580,8 @@ const AdminDashboard = () => {
                             value={m.time || ''}
                             onChange={e => handleModalScheduleChange(mIdx, 'time', e.target.value)}
                             className="se-match-time-input"
-                            placeholder="e.g. 2:00 PM"
+                            placeholder="e.g. 02:00 PM"
+                            required={mIdx === 0}
                           />
                           {(formData.scheduleMatches || []).length > 1 && (
                             <button
@@ -5585,28 +5719,14 @@ const AdminDashboard = () => {
                               />
                             </div>
                           </div>
-                          <div className="se-grid-2" style={{ marginTop: '0.8rem' }}>
-                            <div className="se-field">
-                              <label>ID / Password Note</label>
-                              <input
-                                type="text"
-                                value={formData.note || ''}
-                                onChange={e => setFormData({ ...formData, note: e.target.value })}
-                                placeholder="e.g. Will be provided 30 min before match"
-                              />
-                            </div>
-                            <div className="se-field">
-                              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="#25d366"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/></svg>
-                                WhatsApp Group Link
-                              </label>
-                              <input
-                                type="url"
-                                value={formData.whatsappLink || ''}
-                                onChange={e => setFormData({ ...formData, whatsappLink: e.target.value })}
-                                placeholder="https://chat.whatsapp.com/..."
-                              />
-                            </div>
+                          <div className="se-field" style={{ marginTop: '0.8rem' }}>
+                            <label>ID / Password Note</label>
+                            <input
+                              type="text"
+                              value={formData.note || ''}
+                              onChange={e => setFormData({ ...formData, note: e.target.value })}
+                              placeholder="e.g. Will be provided 30 min before match"
+                            />
                           </div>
                         </div>
 
