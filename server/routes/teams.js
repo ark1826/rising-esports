@@ -56,7 +56,7 @@ router.get('/my', userProtect, async (req, res) => {
         teamName: req.user.teamName.trim(),
         teamLogo: req.user.teamLogo || '',
         number: (req.user.whatsappNumber || req.user.phone || '').trim() || req.user.phone,
-        drops: 0,
+        drops: (req.user.erangelDrop || '').trim(),
       });
       teams = [migrated];
     }
@@ -81,17 +81,14 @@ router.post('/', userProtect, async (req, res) => {
       return res.status(400).json({ message: numCheck.error });
     }
 
-    const parsedDrops = drops !== undefined && drops !== '' ? Number(drops) : 0;
-    if (isNaN(parsedDrops) || parsedDrops < 0) {
-      return res.status(400).json({ message: 'Drops must be 0 or a positive number' });
-    }
+    const normalizedDrops = drops !== undefined && drops !== null ? String(drops).trim() : '';
 
     const team = await Team.create({
       userId: req.user._id,
       teamName: String(teamName).trim(),
       teamLogo: teamLogo ? String(teamLogo).trim() : '',
       number: numCheck.value,
-      drops: Math.floor(parsedDrops),
+      drops: normalizedDrops,
     });
 
     // Populate user's default teamName if they didn't have one yet
@@ -146,12 +143,8 @@ router.put('/:id', userProtect, async (req, res) => {
       team.number = numCheck.value;
     }
 
-    if (drops !== undefined && drops !== '') {
-      const parsedDrops = Number(drops);
-      if (isNaN(parsedDrops) || parsedDrops < 0) {
-        return res.status(400).json({ message: 'Drops must be 0 or a positive number' });
-      }
-      team.drops = Math.floor(parsedDrops);
+    if (drops !== undefined) {
+      team.drops = drops !== null ? String(drops).trim() : '';
     }
 
     await team.save();

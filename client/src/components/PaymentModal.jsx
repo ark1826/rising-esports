@@ -287,7 +287,7 @@ export default function PaymentModal({ slot, tournament, onClose, onSuccess, use
                 >
                   {userTeams.map((t) => (
                     <option key={t._id} value={t._id}>
-                      {t.teamName} ({t.drops ?? 0} Drops)
+                      {t.teamName}{t.drops && String(t.drops).trim() && String(t.drops).trim() !== '0' ? ` (${String(t.drops).trim()})` : ''}
                     </option>
                   ))}
                 </select>

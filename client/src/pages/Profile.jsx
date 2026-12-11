@@ -68,7 +68,7 @@ function Profile() {
   const [teams, setTeams] = useState([]);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [editingTeam, setEditingTeam] = useState(null);
-  const [teamForm, setTeamForm] = useState({ teamName: '', teamLogo: '', number: '', drops: '0' });
+  const [teamForm, setTeamForm] = useState({ teamName: '', teamLogo: '', number: '', drops: '' });
   const [teamSaving, setTeamSaving] = useState(false);
   const [teamModalError, setTeamModalError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -209,12 +209,13 @@ function Profile() {
   const handleOpenTeamModal = (team = null) => {
     setTeamModalError('');
     if (team) {
+      const existingDrops = team.drops != null ? String(team.drops).trim() : '';
       setEditingTeam(team);
       setTeamForm({
         teamName: team.teamName || '',
         teamLogo: team.teamLogo || '',
         number: team.number || '',
-        drops: team.drops != null ? String(team.drops) : '0',
+        drops: existingDrops && existingDrops !== '0' ? existingDrops : '',
       });
     } else {
       setEditingTeam(null);
@@ -222,7 +223,7 @@ function Profile() {
         teamName: '',
         teamLogo: '',
         number: profileData.whatsappNumber || profileData.phone || '',
-        drops: '0',
+        drops: '',
       });
     }
     setShowTeamModal(true);
@@ -265,7 +266,7 @@ function Profile() {
 
     const trimmedName = (teamForm.teamName || '').trim();
     const trimmedNumber = (teamForm.number || '').trim();
-    const dropsNum = Number(teamForm.drops === '' ? 0 : teamForm.drops);
+    const trimmedDrops = (teamForm.drops || '').trim();
 
     if (!trimmedName) {
       setTeamModalError('Team Name is required.');
@@ -273,10 +274,6 @@ function Profile() {
     }
     if (!trimmedNumber) {
       setTeamModalError('Team Number is required.');
-      return;
-    }
-    if (isNaN(dropsNum) || dropsNum < 0) {
-      setTeamModalError('Drops must be 0 or a positive number.');
       return;
     }
 
@@ -288,7 +285,7 @@ function Profile() {
         teamName: trimmedName,
         teamLogo: teamForm.teamLogo || '',
         number: trimmedNumber,
-        drops: Math.floor(dropsNum),
+        drops: trimmedDrops,
       };
 
       if (editingTeam) {
@@ -826,10 +823,23 @@ function Profile() {
                         borderRadius: '8px',
                         padding: '4px 8px',
                         textAlign: 'center',
+                        maxWidth: '120px',
                         flexShrink: 0,
                       }}>
                         <div style={{ fontSize: '0.58rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>Drops</div>
-                        <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#c084fc' }}>{team.drops ?? 0}</div>
+                        <div
+                          title={team.drops && String(team.drops) !== '0' ? String(team.drops) : 'Not set'}
+                          style={{
+                            fontSize: '0.82rem',
+                            fontWeight: 800,
+                            color: '#c084fc',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {team.drops && String(team.drops).trim() && String(team.drops).trim() !== '0' ? team.drops : '—'}
+                        </div>
                       </div>
                     </div>
 
@@ -1554,9 +1564,8 @@ function Profile() {
                 <label htmlFor="multi-team-drops">Drops</label>
                 <input
                   id="multi-team-drops"
-                  type="number"
-                  min="0"
-                  placeholder="0"
+                  type="text"
+                  placeholder="e.g. Pochinki, School"
                   value={teamForm.drops}
                   onChange={(e) => setTeamForm((prev) => ({ ...prev, drops: e.target.value }))}
                 />

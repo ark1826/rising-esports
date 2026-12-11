@@ -7,7 +7,7 @@ const rankingSchema = new mongoose.Schema({
   teamName: { type: String, required: true },
   teamTag: { type: String },
   logo: { type: String, default: '' },
-  drops: { type: Number, default: 0, min: 0 },
+  drops: { type: String, default: '', trim: true },
   totalMatches: { type: Number, default: 0, min: 0 },
   placePoints: { type: Number, default: 0, min: 0 },
   finishes: { type: Number, default: 0, min: 0 },

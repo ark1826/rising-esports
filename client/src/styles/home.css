@@ -2813,6 +2813,13 @@
   color: #e2e8f0;
 }
 
+.ranking-stat-col.col-drops .ranking-stat-val {
+  max-width: 78px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ranking-stat-divider {
   width: 1px;
   height: 24px;
@@ -2877,6 +2884,10 @@
   }
   .ranking-stat-val {
     font-size: 0.72rem;
+  }
+  .ranking-stat-col.col-drops .ranking-stat-val {
+    max-width: 54px;
+    font-size: 0.66rem;
   }
   .ranking-stat-col.col-total .ranking-stat-val {
     font-size: 0.8rem;

@@ -1021,7 +1021,7 @@ const AdminDashboard = () => {
       }
     } else {
       if (activeTab === 'rankings') {
-        setFormData({ rank: rankings.length + 1, teamName: '', teamTag: '', logo: '', drops: 0, totalMatches: 0, placePoints: 0, finishes: 0, wwcd: 0, totalPoints: 0 });
+        setFormData({ rank: rankings.length + 1, teamName: '', teamTag: '', logo: '', drops: '', totalMatches: 0, placePoints: 0, finishes: 0, wwcd: 0, totalPoints: 0 });
       } else if (activeTab === 'announcements') {
         setFormData({ title: 'Official Announcement', content: '', isActive: true, priority: 1, author: 'Rising Admin' });
       } else if (activeTab === 'matches') {
@@ -2068,7 +2068,7 @@ const AdminDashboard = () => {
                         <td>{team.wwcd || 0}</td>
                         <td>{team.placePoints != null ? team.placePoints : Math.max(0, (team.totalPoints || 0) - (team.finishes || 0))}</td>
                         <td>{team.finishes || 0}</td>
-                        <td>{team.drops ?? 0}</td>
+                        <td>{team.drops != null && String(team.drops).trim() && String(team.drops).trim() !== '0' ? team.drops : '—'}</td>
                         <td style={{ fontWeight: 800, color: '#c084fc' }}>{team.totalPoints || 0}</td>
                         <td>
                           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -5026,7 +5026,7 @@ const AdminDashboard = () => {
                     </div>
                     <div className="form-group">
                       <label>Drops</label>
-                      <input type="number" min="0" value={formData.drops || 0} onChange={e => setFormData({ ...formData, drops: e.target.value })} />
+                      <input type="text" placeholder="e.g. Pochinki" value={formData.drops != null && String(formData.drops) !== '0' ? formData.drops : ''} onChange={e => setFormData({ ...formData, drops: e.target.value })} />
                     </div>
                     <div className="form-group">
                       <label>Total Points</label>

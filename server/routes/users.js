@@ -40,7 +40,7 @@ router.post('/register', async (req, res) => {
           teamName: String(teamName).trim(),
           teamLogo: '',
           number: String(phone).trim(),
-          drops: 0,
+          drops: '',
         });
       } catch (teamErr) {
         console.warn('[User Register] Could not auto-create starter team:', teamErr.message);

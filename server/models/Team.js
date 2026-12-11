@@ -22,9 +22,9 @@ const teamSchema = new mongoose.Schema({
     trim: true,
   },
   drops: {
-    type: Number,
-    default: 0,
-    min: 0,
+    type: String,
+    default: '',
+    trim: true,
   },
   teamTag: {
     type: String,

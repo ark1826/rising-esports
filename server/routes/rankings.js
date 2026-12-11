@@ -55,13 +55,17 @@ router.get('/', async (req, res) => {
       const normName = (matchedTeam?.teamName || r.teamName || '').trim().toLowerCase();
       if (normName) seenLegacyNames.add(normName);
 
+      const rawTeamDrops = matchedTeam?.drops != null ? String(matchedTeam.drops).trim() : '';
+      const rawRankDrops = r.drops != null ? String(r.drops).trim() : '';
+      const cleanDrops = (rawTeamDrops && rawTeamDrops !== '0') ? rawTeamDrops : (rawRankDrops && rawRankDrops !== '0' ? rawRankDrops : '');
+
       mergedList.push({
         ...r,
         teamId: matchedTeam?._id || r.teamId || null,
         userId: matchedTeam?.userId || r.userId || null,
         teamName: matchedTeam?.teamName || r.teamName,
         logo: matchedTeam?.teamLogo || r.logo || '',
-        drops: matchedTeam?.drops != null ? Number(matchedTeam.drops) : (Number(r.drops) || 0),
+        drops: cleanDrops,
         isRegisteredTeam: Boolean(matchedTeam),
         hasExplicitRanking: true,
       });
@@ -73,6 +77,7 @@ router.get('/', async (req, res) => {
       const normName = (team.teamName || '').trim().toLowerCase();
       if (normName) seenLegacyNames.add(normName);
 
+      const rawDrops = team.drops != null ? String(team.drops).trim() : '';
       mergedList.push({
         _id: `team_${team._id}`,
         teamId: team._id,
@@ -80,7 +85,7 @@ router.get('/', async (req, res) => {
         teamName: team.teamName,
         teamTag: team.teamTag || '',
         logo: team.teamLogo || '',
-        drops: Number(team.drops) || 0,
+        drops: rawDrops && rawDrops !== '0' ? rawDrops : '',
         totalMatches: 0,
         placePoints: 0,
         finishes: 0,
@@ -106,7 +111,7 @@ router.get('/', async (req, res) => {
         teamName: u.teamName.trim(),
         teamTag: '',
         logo: u.teamLogo || '',
-        drops: 0,
+        drops: (u.erangelDrop || '').trim(),
         totalMatches: 0,
         placePoints: 0,
         finishes: 0,
@@ -118,7 +123,7 @@ router.get('/', async (req, res) => {
       });
     });
 
-    // 4. Sort consistently: Total Points DESC -> Finishes DESC -> WWCD DESC -> Drops DESC -> Team Name ASC
+    // 4. Sort consistently: Total Points DESC -> Finishes DESC -> WWCD DESC -> Team Name ASC
     mergedList.sort((a, b) => {
       const ptsDiff = (Number(b.totalPoints) || 0) - (Number(a.totalPoints) || 0);
       if (ptsDiff !== 0) return ptsDiff;
@@ -126,8 +131,6 @@ router.get('/', async (req, res) => {
       if (finDiff !== 0) return finDiff;
       const wwcdDiff = (Number(b.wwcd) || 0) - (Number(a.wwcd) || 0);
       if (wwcdDiff !== 0) return wwcdDiff;
-      const dropsDiff = (Number(b.drops) || 0) - (Number(a.drops) || 0);
-      if (dropsDiff !== 0) return dropsDiff;
       return (a.teamName || '').localeCompare(b.teamName || '');
     });
 
