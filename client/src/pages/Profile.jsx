@@ -4,6 +4,7 @@ import axios from 'axios';
 import paymentQR from '../assets/payment_qr.png';
 import WithdrawalSuccessModal from '../components/WithdrawalSuccessModal';
 import { compressImage } from '../utils/imageCompressor';
+import { OFFICIAL_DROP_MAPS, getMapDropOptions, normalizeTeamDropLocations } from '../utils/dropPresets';
 import {
   User,
   Shield,
@@ -33,17 +34,25 @@ import {
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 function DropLocationField({ mapName, badgeClass, value, onChange }) {
+  const listId = `profile-drop-list-${mapName.toLowerCase()}`;
+  const suggestions = getMapDropOptions(mapName);
   return (
     <div className="drop-field-item">
       <div className={`drop-map-badge ${badgeClass}`}>{mapName}</div>
       <div className="drop-field-controls">
         <input
           type="text"
+          list={listId}
           className="drop-location-input"
           placeholder={`Enter ${mapName} drop location...`}
           value={value || ''}
           onChange={(e) => onChange(e.target.value)}
         />
+        <datalist id={listId}>
+          {suggestions.map((loc) => (
+            <option key={loc} value={loc} />
+          ))}
+        </datalist>
       </div>
     </div>
   );
@@ -60,6 +69,8 @@ function Profile() {
     erangelDrop: '',
     rondoDrop: '',
     miramarDrop: '',
+    sanhokDrop: '',
+    vikendiDrop: '',
     walletBalance: 0,
     registrationNumber: '',
   });
@@ -68,7 +79,12 @@ function Profile() {
   const [teams, setTeams] = useState([]);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [editingTeam, setEditingTeam] = useState(null);
-  const [teamForm, setTeamForm] = useState({ teamName: '', teamLogo: '', number: '', drops: '' });
+  const [teamForm, setTeamForm] = useState({
+    teamName: '',
+    teamLogo: '',
+    number: '',
+    dropLocations: { erangel: '', miramar: '', rondo: '', sanhok: '', vikendi: '' },
+  });
   const [teamSaving, setTeamSaving] = useState(false);
   const [teamModalError, setTeamModalError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -134,6 +150,8 @@ function Profile() {
         erangelDrop: data.erangelDrop || '',
         rondoDrop: data.rondoDrop || '',
         miramarDrop: data.miramarDrop || '',
+        sanhokDrop: data.sanhokDrop || '',
+        vikendiDrop: data.vikendiDrop || '',
         walletBalance: currentBalance,
         registrationNumber: data.registrationNumber || '',
       }));
@@ -209,13 +227,18 @@ function Profile() {
   const handleOpenTeamModal = (team = null) => {
     setTeamModalError('');
     if (team) {
-      const existingDrops = team.drops != null ? String(team.drops).trim() : '';
+      const normalizedMapDrops = normalizeTeamDropLocations(team);
+      const legacyDropStr = team.drops != null ? String(team.drops).trim() : '';
+      const hasAnyMapDrop = Object.values(normalizedMapDrops).some(Boolean);
+      if (!hasAnyMapDrop && legacyDropStr && legacyDropStr !== '0') {
+        normalizedMapDrops.erangel = legacyDropStr;
+      }
       setEditingTeam(team);
       setTeamForm({
         teamName: team.teamName || '',
         teamLogo: team.teamLogo || '',
         number: team.number || '',
-        drops: existingDrops && existingDrops !== '0' ? existingDrops : '',
+        dropLocations: normalizedMapDrops,
       });
     } else {
       setEditingTeam(null);
@@ -223,7 +246,7 @@ function Profile() {
         teamName: '',
         teamLogo: '',
         number: profileData.whatsappNumber || profileData.phone || '',
-        drops: '',
+        dropLocations: { erangel: '', miramar: '', rondo: '', sanhok: '', vikendi: '' },
       });
     }
     setShowTeamModal(true);
@@ -266,7 +289,18 @@ function Profile() {
 
     const trimmedName = (teamForm.teamName || '').trim();
     const trimmedNumber = (teamForm.number || '').trim();
-    const trimmedDrops = (teamForm.drops || '').trim();
+    const dl = teamForm.dropLocations || {};
+    const cleanedDropLocations = {
+      erangel: (dl.erangel || '').trim(),
+      miramar: (dl.miramar || '').trim(),
+      rondo: (dl.rondo || '').trim(),
+      sanhok: (dl.sanhok || '').trim(),
+      vikendi: (dl.vikendi || '').trim(),
+    };
+    const summaryDrops = OFFICIAL_DROP_MAPS
+      .map((m) => cleanedDropLocations[m.key])
+      .filter(Boolean)
+      .join(', ');
 
     if (!trimmedName) {
       setTeamModalError('Team Name is required.');
@@ -285,7 +319,8 @@ function Profile() {
         teamName: trimmedName,
         teamLogo: teamForm.teamLogo || '',
         number: trimmedNumber,
-        drops: trimmedDrops,
+        dropLocations: cleanedDropLocations,
+        drops: summaryDrops,
       };
 
       if (editingTeam) {
@@ -368,6 +403,8 @@ function Profile() {
           erangelDrop: (profileData.erangelDrop || '').trim(),
           rondoDrop: (profileData.rondoDrop || '').trim(),
           miramarDrop: (profileData.miramarDrop || '').trim(),
+          sanhokDrop: (profileData.sanhokDrop || '').trim(),
+          vikendiDrop: (profileData.vikendiDrop || '').trim(),
         },
         { headers: { Authorization: `Bearer ${currentUsr.token}` } }
       );
@@ -390,8 +427,11 @@ function Profile() {
           erangelDrop: data.user.erangelDrop ?? prev.erangelDrop,
           rondoDrop: data.user.rondoDrop ?? prev.rondoDrop,
           miramarDrop: data.user.miramarDrop ?? prev.miramarDrop,
+          sanhokDrop: data.user.sanhokDrop ?? prev.sanhokDrop,
+          vikendiDrop: data.user.vikendiDrop ?? prev.vikendiDrop,
         }));
       }
+      await fetchProfileData();
 
       setNotification({
         type: 'success',
@@ -817,31 +857,41 @@ function Profile() {
                           {team.number}
                         </div>
                       </div>
-                      <div style={{
-                        background: 'rgba(139, 92, 246, 0.15)',
-                        border: '1px solid rgba(139, 92, 246, 0.35)',
-                        borderRadius: '8px',
-                        padding: '4px 8px',
-                        textAlign: 'center',
-                        maxWidth: '120px',
-                        flexShrink: 0,
-                      }}>
-                        <div style={{ fontSize: '0.58rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase' }}>Drops</div>
-                        <div
-                          title={team.drops && String(team.drops) !== '0' ? String(team.drops) : 'Not set'}
-                          style={{
-                            fontSize: '0.82rem',
-                            fontWeight: 800,
-                            color: '#c084fc',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {team.drops && String(team.drops).trim() && String(team.drops).trim() !== '0' ? team.drops : '—'}
-                        </div>
-                      </div>
                     </div>
+
+                    {(() => {
+                      const mapDrops = normalizeTeamDropLocations(team);
+                      const filledMaps = OFFICIAL_DROP_MAPS.filter((m) => Boolean(mapDrops[m.key]));
+                      const fallbackStr = team.drops && String(team.drops).trim() && String(team.drops).trim() !== '0'
+                        ? String(team.drops).trim()
+                        : '';
+                      return (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                          {filledMaps.length > 0 ? (
+                            filledMaps.map((m) => (
+                              <span
+                                key={m.key}
+                                style={{
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  borderRadius: '6px',
+                                  background: 'rgba(139, 92, 246, 0.14)',
+                                  border: '1px solid rgba(139, 92, 246, 0.3)',
+                                  color: '#e2e8f0',
+                                }}
+                              >
+                                <strong style={{ color: m.color }}>{m.shortLabel}:</strong> {mapDrops[m.key]}
+                              </span>
+                            ))
+                          ) : (
+                            <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                              Drops: {fallbackStr || 'Not set'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div style={{ display: 'flex', gap: '0.5rem', borderTop: '1px solid rgba(139, 92, 246, 0.15)', paddingTop: '0.6rem' }}>
                       <button
@@ -998,6 +1048,20 @@ function Profile() {
                   badgeClass="map-rondo"
                   value={profileData.rondoDrop}
                   onChange={(val) => setProfileData((prev) => ({ ...prev, rondoDrop: val }))}
+                />
+
+                <DropLocationField
+                  mapName="Sanhok"
+                  badgeClass="map-erangel"
+                  value={profileData.sanhokDrop}
+                  onChange={(val) => setProfileData((prev) => ({ ...prev, sanhokDrop: val }))}
+                />
+
+                <DropLocationField
+                  mapName="Vikendi"
+                  badgeClass="map-rondo"
+                  value={profileData.vikendiDrop}
+                  onChange={(val) => setProfileData((prev) => ({ ...prev, vikendiDrop: val }))}
                 />
               </div>
             </div>
@@ -1429,10 +1493,10 @@ function Profile() {
         </div>
       )}
 
-      {/* ── MODAL: CREATE / EDIT TEAM (4 Required Fields Only) ── */}
+      {/* ── MODAL: CREATE / EDIT TEAM (Team Name, Logo, Number, All Map Drops) ── */}
       {showTeamModal && (
         <div className="modal-overlay fade-in" onClick={() => setShowTeamModal(false)}>
-          <div className="modal-content wallet-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '430px' }}>
+          <div className="modal-content wallet-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '470px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                 <Users size={20} style={{ color: 'var(--purple-light)' }} />
@@ -1559,16 +1623,75 @@ function Profile() {
                 />
               </div>
 
-              {/* 4. Drops */}
+              {/* 4. Drops (All Official Maps from Drop Details) */}
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="multi-team-drops">Drops</label>
-                <input
-                  id="multi-team-drops"
-                  type="text"
-                  placeholder="e.g. Pochinki, School"
-                  value={teamForm.drops}
-                  onChange={(e) => setTeamForm((prev) => ({ ...prev, drops: e.target.value }))}
-                />
+                <label style={{ marginBottom: '0.45rem', display: 'block' }}>
+                  Drops (Map-Wise Drop Locations)
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {OFFICIAL_DROP_MAPS.map((m) => {
+                    const dlId = `multi-team-drop-${m.key}`;
+                    const listId = `multi-team-drop-list-${m.key}`;
+                    const suggestions = getMapDropOptions(m.label);
+                    return (
+                      <div
+                        key={m.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.55rem',
+                          background: 'rgba(15, 10, 32, 0.7)',
+                          border: '1px solid rgba(139, 92, 246, 0.25)',
+                          borderRadius: '10px',
+                          padding: '0.35rem 0.55rem',
+                        }}
+                      >
+                        <span
+                          style={{
+                            minWidth: '68px',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            textTransform: 'uppercase',
+                            color: m.color,
+                            letterSpacing: '0.4px',
+                          }}
+                        >
+                          {m.label}
+                        </span>
+                        <input
+                          id={dlId}
+                          type="text"
+                          list={listId}
+                          placeholder={`Select or enter ${m.label} drop...`}
+                          value={teamForm.dropLocations?.[m.key] || ''}
+                          onChange={(e) =>
+                            setTeamForm((prev) => ({
+                              ...prev,
+                              dropLocations: {
+                                ...(prev.dropLocations || {}),
+                                [m.key]: e.target.value,
+                              },
+                            }))
+                          }
+                          style={{
+                            flex: 1,
+                            background: 'transparent',
+                            border: 'none',
+                            padding: '0.35rem 0.25rem',
+                            color: '#ffffff',
+                            fontSize: '0.84rem',
+                            outline: 'none',
+                          }}
+                        />
+                        <datalist id={listId}>
+                          {suggestions.map((loc) => (
+                            <option key={loc} value={loc} />
+                          ))}
+                        </datalist>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.35rem' }}>

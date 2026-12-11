@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Users, MapPin, X, ArrowLeft, Copy, CheckCheck, RefreshCw, Shield, FileDown } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { OFFICIAL_DROP_MAPS } from '../utils/dropPresets';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -146,26 +147,60 @@ export default function DropListView({ slot, onClose, isStandalonePage = false, 
     const drops = team?.dropLocations || {};
     const key = (mapKey || '').toLowerCase();
     if (key === 'erangel') {
-      return (team?.erangelDrop && team.erangelDrop.trim()) ||
-             (drops.erangel && drops.erangel.trim()) ||
-             (drops.erangle && drops.erangle.trim()) || '';
+      return (drops.erangel && drops.erangel.trim()) ||
+             (drops.erangle && drops.erangle.trim()) ||
+             (team?.erangelDrop && team.erangelDrop.trim()) || '';
     }
     if (key === 'miramar') {
-      return (team?.miramarDrop && team.miramarDrop.trim()) ||
-             (drops.miramar && drops.miramar.trim()) || '';
+      return (drops.miramar && drops.miramar.trim()) ||
+             (team?.miramarDrop && team.miramarDrop.trim()) || '';
     }
     if (key === 'rondo') {
-      return (team?.rondoDrop && team.rondoDrop.trim()) ||
-             (drops.rondo && drops.rondo.trim()) || '';
+      return (drops.rondo && drops.rondo.trim()) ||
+             (team?.rondoDrop && team.rondoDrop.trim()) || '';
+    }
+    if (key === 'sanhok') {
+      return (drops.sanhok && drops.sanhok.trim()) ||
+             (team?.sanhokDrop && team.sanhokDrop.trim()) || '';
+    }
+    if (key === 'vikendi') {
+      return (drops.vikendi && drops.vikendi.trim()) ||
+             (team?.vikendiDrop && team.vikendiDrop.trim()) || '';
     }
     return drops[key] || '';
   };
+
+  // Show maps configured in slot schedule + any maps with drops recorded
+  const activeMapColumns = useMemo(() => {
+    const keys = new Set(['erangel', 'miramar', 'rondo']);
+    const schedule = Array.isArray(currentSlot?.scheduleMatches) ? currentSlot.scheduleMatches : [];
+    schedule.forEach((m) => {
+      const k = String(m?.map || '').toLowerCase().trim();
+      if (k.includes('sanh')) keys.add('sanhok');
+      if (k.includes('vikend')) keys.add('vikendi');
+      if (k.includes('erang')) keys.add('erangel');
+      if (k.includes('miram')) keys.add('miramar');
+      if (k.includes('rond')) keys.add('rondo');
+    });
+    if (Array.isArray(currentSlot?.maps)) {
+      currentSlot.maps.forEach((m) => {
+        const k = String(m || '').toLowerCase();
+        if (k.includes('sanh')) keys.add('sanhok');
+        if (k.includes('vikend')) keys.add('vikendi');
+      });
+    }
+    displayTeams.forEach((t) => {
+      if (getDrop(t, 'sanhok')) keys.add('sanhok');
+      if (getDrop(t, 'vikendi')) keys.add('vikendi');
+    });
+    return OFFICIAL_DROP_MAPS.filter((m) => keys.has(m.key));
+  }, [currentSlot, displayTeams]);
 
   const handleDownloadPdf = () => {
     try {
       setIsGeneratingPdf(true);
       const doc = new jsPDF({
-        orientation: 'portrait',
+        orientation: activeMapColumns.length > 3 ? 'landscape' : 'portrait',
         unit: 'pt',
         format: 'a4'
       });
@@ -197,18 +232,17 @@ export default function DropListView({ slot, onClose, isStandalonePage = false, 
       doc.line(40, 68, pageWidth - 40, 68);
 
       // Table Data
+      const headers = ['#', 'TEAM', ...activeMapColumns.map((m) => m.label.toUpperCase())];
       const tableData = displayTeams.map((team, idx) => [
         idx + 1,
         team.teamName || 'Unknown Team',
-        getDrop(team, 'erangel') || 'Not Given',
-        getDrop(team, 'miramar') || 'Not Given',
-        getDrop(team, 'rondo') || 'Not Given',
+        ...activeMapColumns.map((m) => getDrop(team, m.key) || 'Not Given'),
       ]);
 
       autoTable(doc, {
         startY: 80,
-        head: [['#', 'TEAM', 'ERANGEL', 'MIRAMAR', 'RONDO']],
-        body: tableData.length > 0 ? tableData : [['—', 'No Teams Booked', '—', '—', '—']],
+        head: [headers],
+        body: tableData.length > 0 ? tableData : [['—', 'No Teams Booked', ...activeMapColumns.map(() => '—')]],
         theme: 'plain',
         margin: { left: 40, right: 40 },
         styles: {
@@ -233,9 +267,6 @@ export default function DropListView({ slot, onClose, isStandalonePage = false, 
         columnStyles: {
           0: { cellWidth: 28, halign: 'center', textColor: [244, 63, 94], fontStyle: 'bold' },
           1: { cellWidth: 130, fontStyle: 'bold', textColor: [255, 255, 255] },
-          2: { cellWidth: 120, textColor: [192, 132, 252] },
-          3: { cellWidth: 120, textColor: [250, 204, 21] },
-          4: { cellWidth: 120, textColor: [45, 212, 191] },
         },
         didDrawPage: () => {
           doc.setFontSize(8);
@@ -366,58 +397,45 @@ export default function DropListView({ slot, onClose, isStandalonePage = false, 
                   <tr>
                     <th className="v2-th-num">#</th>
                     <th className="v2-th-team">TEAM</th>
-                    <th className="v2-th-map v2-th-erangel">ERANGEL</th>
-                    <th className="v2-th-map v2-th-miramar">MIRAMAR</th>
-                    <th className="v2-th-map v2-th-rondo">RONDO</th>
+                    {activeMapColumns.map((m) => (
+                      <th key={m.key} className={`v2-th-map v2-th-${m.key}`}>
+                        {m.label.toUpperCase()}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {displayTeams.length > 0 ? (
-                    displayTeams.map((team, idx) => {
-                      const erangel = getDrop(team, 'erangel');
-                      const miramar = getDrop(team, 'miramar');
-                      const rondo = getDrop(team, 'rondo');
-
-                      return (
-                        <tr key={team.bookingId || idx} className="v2-table-row">
-                          <td className="v2-td-num">
-                            <span className="v2-slot-num">{idx + 1}</span>
-                          </td>
-                          <td className="v2-td-team">
-                            <div className="v2-team-cell">
-                              <div className="v2-td-avatar">
-                                <TeamEsportsSticker team={team} index={idx} size="small" />
-                              </div>
-                              <span className="v2-td-team-name">{team.teamName || 'Unknown Team'}</span>
+                    displayTeams.map((team, idx) => (
+                      <tr key={team.bookingId || idx} className="v2-table-row">
+                        <td className="v2-td-num">
+                          <span className="v2-slot-num">{idx + 1}</span>
+                        </td>
+                        <td className="v2-td-team">
+                          <div className="v2-team-cell">
+                            <div className="v2-td-avatar">
+                              <TeamEsportsSticker team={team} index={idx} size="small" />
                             </div>
-                          </td>
-                          <td className="v2-td-drop">
-                            {erangel ? (
-                              <span className="v2-drop-val">{erangel}</span>
-                            ) : (
-                              <span className="v2-drop-empty">Not Given</span>
-                            )}
-                          </td>
-                          <td className="v2-td-drop">
-                            {miramar ? (
-                              <span className="v2-drop-val">{miramar}</span>
-                            ) : (
-                              <span className="v2-drop-empty">Not Given</span>
-                            )}
-                          </td>
-                          <td className="v2-td-drop">
-                            {rondo ? (
-                              <span className="v2-drop-val">{rondo}</span>
-                            ) : (
-                              <span className="v2-drop-empty">Not Given</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
+                            <span className="v2-td-team-name">{team.teamName || 'Unknown Team'}</span>
+                          </div>
+                        </td>
+                        {activeMapColumns.map((m) => {
+                          const dropVal = getDrop(team, m.key);
+                          return (
+                            <td key={m.key} className="v2-td-drop">
+                              {dropVal ? (
+                                <span className="v2-drop-val">{dropVal}</span>
+                              ) : (
+                                <span className="v2-drop-empty">Not Given</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))
                   ) : (
                     <tr>
-                      <td colSpan={5} className="v2-empty-td">
+                      <td colSpan={2 + activeMapColumns.length} className="v2-empty-td">
                         <div className="v2-empty-state">
                           <MapPin size={34} color="#a855f7" />
                           <p className="v2-empty-title">No Drop Locations Available</p>

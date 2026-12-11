@@ -473,7 +473,9 @@ const AdminDashboard = () => {
 
     setSavingDropDetail(true);
     try {
-      const teamObj = availableTeams.find(t => String(t._id) === String(dropDetailForm.teamId));
+      const teamObj = availableTeams.find(
+        t => String(t.teamId || t._id) === String(dropDetailForm.teamId) || String(t.userId || t._id) === String(dropDetailForm.teamId)
+      );
       await axios.put(
         `${apiUrl}/api/slots/${selectedDropSlotId}/drop-details`,
         {
@@ -4152,7 +4154,19 @@ const AdminDashboard = () => {
                               </label>
                               <select
                                 value={dropDetailForm.map}
-                                onChange={(e) => setDropDetailForm(p => ({ ...p, map: e.target.value }))}
+                                onChange={(e) => {
+                                  const nextMap = e.target.value;
+                                  const mapKey = nextMap.toLowerCase().trim();
+                                  const teamObj = availableTeams.find(
+                                    t => String(t.teamId || t._id) === String(dropDetailForm.teamId) || String(t.userId || t._id) === String(dropDetailForm.teamId)
+                                  );
+                                  const teamMapDrop = teamObj?.dropLocations?.[mapKey] || teamObj?.[`${mapKey}Drop`] || '';
+                                  setDropDetailForm(p => ({
+                                    ...p,
+                                    map: nextMap,
+                                    dropLocation: teamMapDrop || p.dropLocation
+                                  }));
+                                }}
                                 style={{ width: '100%', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', color: '#fff', padding: '0.55rem 0.7rem', fontSize: '0.84rem' }}
                               >
                                 <option value="ERANGEL">ERANGEL</option>
@@ -4171,12 +4185,14 @@ const AdminDashboard = () => {
                                 value={dropDetailForm.teamId}
                                 onChange={(e) => {
                                   const selectedVal = e.target.value;
-                                  const teamObj = availableTeams.find(t => String(t.userId || t._id) === String(selectedVal));
+                                  const teamObj = availableTeams.find(t => String(t.teamId || t._id) === String(selectedVal) || String(t.userId || t._id) === String(selectedVal));
+                                  const currentMapKey = (dropDetailForm.map || 'ERANGEL').toLowerCase().trim();
+                                  const autoMapDrop = teamObj?.dropLocations?.[currentMapKey] || teamObj?.[`${currentMapKey}Drop`] || '';
                                   setDropDetailForm(p => ({
                                     ...p,
-                                    teamId: teamObj?.userId || selectedVal,
+                                    teamId: teamObj?.teamId || teamObj?.userId || selectedVal,
                                     teamName: teamObj?.teamName || '',
-                                    dropLocation: p.dropLocation || (teamObj?.dropLocations?.erangel || teamObj?.erangelDrop || '')
+                                    dropLocation: autoMapDrop || p.dropLocation || ''
                                   }));
                                 }}
                                 required
@@ -4184,7 +4200,7 @@ const AdminDashboard = () => {
                               >
                                 <option value="">-- Select Registered Team --</option>
                                 {availableTeams.map(t => (
-                                  <option key={t.teamId || t._id} value={t.userId || t._id}>
+                                  <option key={t.teamId || t._id} value={t.teamId || t.userId || t._id}>
                                     {t.teamName} (Rising ID: #{t.registrationNumber || 'N/A'})
                                   </option>
                                 ))}

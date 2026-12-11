@@ -4,6 +4,7 @@ import { Team } from '../models/Team.js';
 import { User } from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { recomputeRanks } from '../utils/rankingUtils.js';
+import { formatDropsSummary } from '../utils/dropUtils.js';
 
 const router = express.Router();
 
@@ -14,7 +15,7 @@ router.get('/', async (req, res) => {
       Ranking.find().lean(),
       Team.find().lean(),
       User.find({ teamName: { $exists: true, $ne: '' } })
-        .select('_id teamName teamLogo registrationNumber createdAt')
+        .select('_id teamName teamLogo registrationNumber erangelDrop miramarDrop rondoDrop sanhokDrop vikendiDrop createdAt')
         .lean(),
     ]);
 
@@ -57,7 +58,7 @@ router.get('/', async (req, res) => {
 
       const rawTeamDrops = matchedTeam?.drops != null ? String(matchedTeam.drops).trim() : '';
       const rawRankDrops = r.drops != null ? String(r.drops).trim() : '';
-      const cleanDrops = (rawTeamDrops && rawTeamDrops !== '0') ? rawTeamDrops : (rawRankDrops && rawRankDrops !== '0' ? rawRankDrops : '');
+      const cleanDrops = formatDropsSummary(matchedTeam?.dropLocations, (rawTeamDrops && rawTeamDrops !== '0') ? rawTeamDrops : (rawRankDrops && rawRankDrops !== '0' ? rawRankDrops : ''));
 
       mergedList.push({
         ...r,
@@ -85,7 +86,7 @@ router.get('/', async (req, res) => {
         teamName: team.teamName,
         teamTag: team.teamTag || '',
         logo: team.teamLogo || '',
-        drops: rawDrops && rawDrops !== '0' ? rawDrops : '',
+        drops: formatDropsSummary(team.dropLocations, rawDrops && rawDrops !== '0' ? rawDrops : ''),
         totalMatches: 0,
         placePoints: 0,
         finishes: 0,
@@ -111,7 +112,13 @@ router.get('/', async (req, res) => {
         teamName: u.teamName.trim(),
         teamTag: '',
         logo: u.teamLogo || '',
-        drops: (u.erangelDrop || '').trim(),
+        drops: formatDropsSummary({
+          erangel: u.erangelDrop,
+          miramar: u.miramarDrop,
+          rondo: u.rondoDrop,
+          sanhok: u.sanhokDrop,
+          vikendi: u.vikendiDrop,
+        }),
         totalMatches: 0,
         placePoints: 0,
         finishes: 0,

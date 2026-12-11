@@ -13,6 +13,8 @@ const userSchema = new mongoose.Schema({
   erangelDrop: { type: String, default: '', trim: true },
   rondoDrop: { type: String, default: '', trim: true },
   miramarDrop: { type: String, default: '', trim: true },
+  sanhokDrop: { type: String, default: '', trim: true },
+  vikendiDrop: { type: String, default: '', trim: true },
 }, { timestamps: true });
 
 userSchema.pre('save', async function () {

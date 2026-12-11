@@ -7,6 +7,7 @@ import { Slot } from '../models/Slot.js';
 import { Tournament } from '../models/Tournament.js';
 import { Notification } from '../models/Notification.js';
 import { protect, userProtect } from '../middleware/auth.js';
+import { normalizeDropLocations, applyTeamDropsToSlotDoc } from '../utils/dropUtils.js';
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ const generateOrderId = (prefix = 'ORD') =>
 
 // Helper: Resolve selected Team (or fallback starter Team / User) for booking snapshots
 const resolveUserTeamSnapshot = async (userId, requestedTeamId) => {
-  const userDoc = await User.findById(userId).select('teamName teamLogo phone whatsappNumber erangelDrop rondoDrop miramarDrop').lean();
+  const userDoc = await User.findById(userId).select('teamName teamLogo phone whatsappNumber registrationNumber erangelDrop rondoDrop miramarDrop sanhokDrop vikendiDrop').lean();
   let teamDoc = null;
   if (requestedTeamId) {
     teamDoc = await Team.findOne({ _id: requestedTeamId, userId }).lean();
@@ -28,6 +29,7 @@ const resolveUserTeamSnapshot = async (userId, requestedTeamId) => {
     teamName: teamDoc?.teamName || userDoc?.teamName || (userDoc?.phone ? `Team ${userDoc.phone.slice(-4)}` : 'Unknown Team'),
     teamLogo: teamDoc?.teamLogo || userDoc?.teamLogo || '',
     teamNumber: teamDoc?.number || userDoc?.whatsappNumber || userDoc?.phone || '',
+    dropLocations: normalizeDropLocations(teamDoc?.dropLocations, userDoc),
     userDoc,
   };
 };
@@ -107,7 +109,7 @@ router.post('/create', userProtect, async (req, res) => {
 
     const orderId = generateOrderId('UPI');
 
-    const { teamId: resolvedTeamId, teamName, teamLogo, teamNumber, userDoc } = await resolveUserTeamSnapshot(userId, teamId);
+    const { teamId: resolvedTeamId, teamName, teamLogo, teamNumber, dropLocations } = await resolveUserTeamSnapshot(userId, teamId);
     const booking = await Booking.create({
       userId,
       teamId: resolvedTeamId,
@@ -122,11 +124,7 @@ router.post('/create', userProtect, async (req, res) => {
       paymentMethod: 'upi',
       utrNumber: utrNumber.trim(),
       merchantTransactionId: orderId,
-      dropLocations: userDoc ? {
-        erangel: userDoc.erangelDrop || '',
-        rondo: userDoc.rondoDrop || '',
-        miramar: userDoc.miramarDrop || '',
-      } : {},
+      dropLocations,
     });
 
     console.log(`[UPI Booking] Created booking ${booking._id} for ${targetName} — UTR: ${utrNumber.trim()}`);
@@ -184,6 +182,32 @@ router.put('/:id/verify', protect, async (req, res) => {
     }
 
     await booking.save();
+
+    // Automatically record team drop locations into Slot.dropDetails when UPI booking is verified
+    if (status === 'paid' && booking.slotId) {
+      try {
+        const slotDoc = await Slot.findById(booking.slotId._id || booking.slotId);
+        if (slotDoc) {
+          const snapshot = await resolveUserTeamSnapshot(booking.userId?._id || booking.userId, booking.teamId);
+          const mergedDrops = normalizeDropLocations(
+            { ...snapshot.dropLocations, ...(booking.dropLocations || {}) },
+            snapshot.userDoc
+          );
+          if (applyTeamDropsToSlotDoc(slotDoc, {
+            userId: booking.userId?._id || booking.userId,
+            teamId: booking.teamId || snapshot.teamId,
+            teamName: booking.teamName || snapshot.teamName,
+            teamLogo: booking.teamLogo || snapshot.teamLogo,
+            registrationNumber: snapshot.userDoc?.registrationNumber || '',
+            dropLocations: mergedDrops,
+          })) {
+            await slotDoc.save();
+          }
+        }
+      } catch (dropSyncErr) {
+        console.warn('[UPI Verify] Could not sync dropDetails to slot:', dropSyncErr.message);
+      }
+    }
 
     // Create user notification
     try {

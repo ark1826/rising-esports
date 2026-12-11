@@ -8,6 +8,7 @@ import { Tournament } from '../models/Tournament.js';
 import { Booking } from '../models/Booking.js';
 import { Notification } from '../models/Notification.js';
 import { protect, userProtect } from '../middleware/auth.js';
+import { normalizeDropLocations, applyTeamDropsToSlotDoc } from '../utils/dropUtils.js';
 
 const router = express.Router();
 
@@ -383,6 +384,7 @@ router.post('/pay-slot', userProtect, async (req, res) => {
     const resolvedTeamName = teamDoc?.teamName || user.teamName || (user.phone ? `Team ${user.phone.slice(-4)}` : 'Unknown Team');
     const resolvedTeamLogo = teamDoc?.teamLogo || user.teamLogo || '';
     const resolvedTeamNumber = teamDoc?.number || user.whatsappNumber || user.phone || '';
+    const resolvedDrops = normalizeDropLocations(teamDoc?.dropLocations, user);
 
     // Create or update booking
     let booking;
@@ -396,6 +398,8 @@ router.post('/pay-slot', userProtect, async (req, res) => {
       existing.teamName = resolvedTeamName;
       existing.teamLogo = resolvedTeamLogo;
       existing.teamNumber = resolvedTeamNumber;
+      existing.dropLocations = resolvedDrops;
+      existing.markModified('dropLocations');
       booking = await existing.save();
     } else {
       booking = await Booking.create({
@@ -412,12 +416,24 @@ router.post('/pay-slot', userProtect, async (req, res) => {
         merchantTransactionId: txnId,
         paymentId: txnId,
         paidAt: new Date(),
-        dropLocations: {
-          erangel: user.erangelDrop || '',
-          rondo: user.rondoDrop || '',
-          miramar: user.miramarDrop || '',
-        },
+        dropLocations: resolvedDrops,
       });
+    }
+
+    // Record team map drops directly into Slot.dropDetails for matching schedule maps
+    try {
+      if (applyTeamDropsToSlotDoc(slot, {
+        userId: user._id,
+        teamId: teamDoc?._id || null,
+        teamName: resolvedTeamName,
+        teamLogo: resolvedTeamLogo,
+        registrationNumber: user.registrationNumber || '',
+        dropLocations: resolvedDrops,
+      })) {
+        await slot.save();
+      }
+    } catch (dropSyncErr) {
+      console.warn('[Wallet Pay] Could not sync dropDetails to slot:', dropSyncErr.message);
     }
 
     // Record transaction

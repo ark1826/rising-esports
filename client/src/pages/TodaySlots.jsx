@@ -147,6 +147,8 @@ const getTeamDrop = (team, mapName) => {
   if (normalizedKey.includes('erang') && (team.erangelDrop || team.erangleDrop)) return team.erangelDrop || team.erangleDrop;
   if (normalizedKey.includes('miram') && team.miramarDrop) return team.miramarDrop;
   if (normalizedKey.includes('rond') && team.rondoDrop) return team.rondoDrop;
+  if (normalizedKey.includes('sanh') && team.sanhokDrop) return team.sanhokDrop;
+  if (normalizedKey.includes('vikend') && team.vikendiDrop) return team.vikendiDrop;
   for (const [k, v] of Object.entries(drops)) {
     if (k.toLowerCase().includes(normalizedKey) || normalizedKey.includes(k.toLowerCase())) {
       if (v) return v;
@@ -1380,7 +1382,16 @@ function TodaySlots() {
               {activeTournament.bookedTeams && activeTournament.bookedTeams.length > 0 ? (
                 activeTournament.bookedTeams.map((t, idx) => {
                   const mapKey = (resolveMaps(activeTournament)[0] || 'ERANGEL');
-                  const dropLoc = t.drop || getTeamDrop(t, mapKey) || 'TBD';
+                  const publishedMatchDrop = Array.isArray(activeTournament.dropDetails)
+                    ? activeTournament.dropDetails.find(
+                        (d) =>
+                          String(d.map || '').toUpperCase().includes(String(mapKey).toUpperCase().slice(0, 4)) &&
+                          (String(d.teamId) === String(t.teamId) ||
+                            String(d.teamId) === String(t.userId) ||
+                            String(d.teamName || '').toLowerCase() === String(t.teamName || '').toLowerCase())
+                      )?.dropLocation
+                    : '';
+                  const dropLoc = t.drop || getTeamDrop(t, mapKey) || publishedMatchDrop || 'TBD';
                   return (
                     <tr key={t.bookingId || idx} className="drop-row">
                       <td style={{ color: '#c084fc', fontWeight: 900 }}>{idx + 1}</td>

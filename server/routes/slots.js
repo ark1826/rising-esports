@@ -6,8 +6,49 @@ import { User } from '../models/User.js';
 import { Team } from '../models/Team.js';
 import { protect, userProtect } from '../middleware/auth.js';
 import { uploadToCloudinary } from '../config/cloudinary.js';
+import {
+    normalizeDropLocations,
+    formatDropsSummary,
+    applyTeamDropsToSlotDoc,
+} from '../utils/dropUtils.js';
 
 const router = express.Router();
+
+const buildBookedTeamEntry = (b, includePhone = false) => {
+    const u = b.userId;
+    const t = b.teamId && typeof b.teamId === 'object' ? b.teamId : null;
+    const resolvedDrops = normalizeDropLocations(
+        {
+            ...(t?.dropLocations || {}),
+            ...(b.dropLocations || {}),
+        },
+        u
+    );
+
+    const entry = {
+        bookingId: b._id,
+        userId: u?._id,
+        teamId: t?._id || b.teamId || null,
+        teamName: b.teamName || t?.teamName || u?.teamName || (u?.phone ? `Team ${u.phone.slice(-4)}` : 'Unknown Team'),
+        teamTag: u?.teamTag || '',
+        teamLogo: b.teamLogo || t?.teamLogo || u?.teamLogo || '',
+        registrationNumber: u?.registrationNumber || '',
+        paymentStatus: b.paymentStatus,
+        erangelDrop: resolvedDrops.erangel,
+        miramarDrop: resolvedDrops.miramar,
+        rondoDrop: resolvedDrops.rondo,
+        sanhokDrop: resolvedDrops.sanhok,
+        vikendiDrop: resolvedDrops.vikendi,
+        dropLocations: {
+            ...(b.dropLocations || {}),
+            ...resolvedDrops,
+        },
+    };
+    if (includePhone) {
+        entry.phone = b.teamNumber || t?.number || u?.phone || '';
+    }
+    return entry;
+};
 
 // Multer: memory storage (no disk writes – Vercel/Render compatible)
 const upload = multer({
@@ -137,7 +178,8 @@ router.get('/admin', protect, async(req, res) => {
                 paymentStatus: 'paid'
             })
             .sort({ createdAt: 1 })
-            .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop phone')
+            .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop sanhokDrop vikendiDrop phone')
+            .populate('teamId', 'teamName teamLogo number drops dropLocations')
             .lean(),
         ]);
 
@@ -149,35 +191,7 @@ router.get('/admin', protect, async(req, res) => {
             const sId = b.slotId?.toString();
             if (!sId) return;
             if (!teamsMap[sId]) teamsMap[sId] = [];
-            const u = b.userId;
-            const bDrops = b.dropLocations || {};
-            const erangelDrop = (u?.erangelDrop && u.erangelDrop.trim()) || (bDrops.erangel && bDrops.erangel.trim()) || (bDrops.erangle && bDrops.erangle.trim()) || '';
-            const rondoDrop = (u?.rondoDrop && u.rondoDrop.trim()) || (bDrops.rondo && bDrops.rondo.trim()) || '';
-            const miramarDrop = (u?.miramarDrop && u.miramarDrop.trim()) || (bDrops.miramar && bDrops.miramar.trim()) || '';
-            const sanhokDrop = (bDrops.sanhok && bDrops.sanhok.trim()) || '';
-            const vikendiDrop = (bDrops.vikendi && bDrops.vikendi.trim()) || '';
-            teamsMap[sId].push({
-                bookingId: b._id,
-                userId: u?._id,
-                teamId: b.teamId || null,
-                teamName: b.teamName || u?.teamName || (u?.phone ? `Team ${u.phone.slice(-4)}` : 'Unknown Team'),
-                teamTag: u?.teamTag || '',
-                teamLogo: b.teamLogo || u?.teamLogo || '',
-                registrationNumber: u?.registrationNumber || '',
-                phone: u?.phone || '',
-                paymentStatus: b.paymentStatus,
-                erangelDrop,
-                rondoDrop,
-                miramarDrop,
-                dropLocations: {
-                    ...bDrops,
-                    erangel: erangelDrop,
-                    rondo: rondoDrop,
-                    miramar: miramarDrop,
-                    sanhok: sanhokDrop,
-                    vikendi: vikendiDrop,
-                },
-            });
+            teamsMap[sId].push(buildBookedTeamEntry(b, true));
         });
 
         const result = slots.map(slot => {
@@ -241,7 +255,8 @@ router.get('/', async(req, res) => {
                 paymentStatus: 'paid'
             })
             .sort({ createdAt: 1 })
-            .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop')
+            .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop sanhokDrop vikendiDrop')
+            .populate('teamId', 'teamName teamLogo number drops dropLocations')
             .lean(),
         ]);
 
@@ -253,34 +268,7 @@ router.get('/', async(req, res) => {
             const sId = b.slotId?.toString();
             if (!sId) return;
             if (!teamsMap[sId]) teamsMap[sId] = [];
-            const u = b.userId;
-            const bDrops = b.dropLocations || {};
-            const erangelDrop = (u?.erangelDrop && u.erangelDrop.trim()) || (bDrops.erangel && bDrops.erangel.trim()) || (bDrops.erangle && bDrops.erangle.trim()) || '';
-            const rondoDrop = (u?.rondoDrop && u.rondoDrop.trim()) || (bDrops.rondo && bDrops.rondo.trim()) || '';
-            const miramarDrop = (u?.miramarDrop && u.miramarDrop.trim()) || (bDrops.miramar && bDrops.miramar.trim()) || '';
-            const sanhokDrop = (bDrops.sanhok && bDrops.sanhok.trim()) || '';
-            const vikendiDrop = (bDrops.vikendi && bDrops.vikendi.trim()) || '';
-            teamsMap[sId].push({
-                bookingId: b._id,
-                userId: u?._id,
-                teamId: b.teamId || null,
-                teamName: b.teamName || u?.teamName || 'Unknown Team',
-                teamTag: u?.teamTag || '',
-                teamLogo: b.teamLogo || u?.teamLogo || '',
-                registrationNumber: u?.registrationNumber || '',
-                paymentStatus: b.paymentStatus,
-                erangelDrop,
-                rondoDrop,
-                miramarDrop,
-                dropLocations: {
-                    ...bDrops,
-                    erangel: erangelDrop,
-                    rondo: rondoDrop,
-                    miramar: miramarDrop,
-                    sanhok: sanhokDrop,
-                    vikendi: vikendiDrop,
-                },
-            });
+            teamsMap[sId].push(buildBookedTeamEntry(b, false));
         });
 
         const result = slots.map(slot => {
@@ -452,7 +440,7 @@ router.get('/available-teams', protect, async (req, res) => {
                     { phone: { $exists: true, $ne: '' } }
                 ]
             })
-            .select('_id teamName teamTag registrationNumber teamLogo phone erangelDrop rondoDrop miramarDrop')
+            .select('_id teamName teamTag registrationNumber teamLogo phone erangelDrop rondoDrop miramarDrop sanhokDrop vikendiDrop')
             .sort({ teamName: 1 })
             .lean(),
             Team.find().sort({ teamName: 1 }).lean(),
@@ -465,6 +453,7 @@ router.get('/available-teams', protect, async (req, res) => {
         teamDocs.forEach(t => {
             const owner = userMap.get(String(t.userId));
             usersWithTeams.add(String(t.userId));
+            const teamDrops = normalizeDropLocations(t.dropLocations, owner);
             result.push({
                 _id: owner?._id || t.userId,
                 teamId: t._id,
@@ -474,15 +463,19 @@ router.get('/available-teams', protect, async (req, res) => {
                 registrationNumber: owner?.registrationNumber || '',
                 teamLogo: t.teamLogo || '',
                 phone: t.number || owner?.phone || '',
-                drops: t.drops != null && String(t.drops).trim() !== '0' ? String(t.drops).trim() : '',
-                erangelDrop: owner?.erangelDrop || '',
-                rondoDrop: owner?.rondoDrop || '',
-                miramarDrop: owner?.miramarDrop || '',
+                drops: formatDropsSummary(teamDrops, t.drops),
+                dropLocations: teamDrops,
+                erangelDrop: teamDrops.erangel,
+                miramarDrop: teamDrops.miramar,
+                rondoDrop: teamDrops.rondo,
+                sanhokDrop: teamDrops.sanhok,
+                vikendiDrop: teamDrops.vikendi,
             });
         });
 
         users.forEach(u => {
             if (usersWithTeams.has(String(u._id))) return;
+            const legacyDrops = normalizeDropLocations({}, u);
             result.push({
                 _id: u._id,
                 teamId: null,
@@ -492,10 +485,13 @@ router.get('/available-teams', protect, async (req, res) => {
                 registrationNumber: u.registrationNumber || '',
                 teamLogo: u.teamLogo || '',
                 phone: u.phone,
-                drops: (u.erangelDrop || '').trim(),
-                erangelDrop: u.erangelDrop || '',
-                rondoDrop: u.rondoDrop || '',
-                miramarDrop: u.miramarDrop || '',
+                drops: formatDropsSummary(legacyDrops),
+                dropLocations: legacyDrops,
+                erangelDrop: legacyDrops.erangel,
+                miramarDrop: legacyDrops.miramar,
+                rondoDrop: legacyDrops.rondo,
+                sanhokDrop: legacyDrops.sanhok,
+                vikendiDrop: legacyDrops.vikendi,
             });
         });
 
@@ -519,40 +515,11 @@ router.get('/:id', async (req, res) => {
             paymentStatus: 'paid'
         })
         .sort({ createdAt: 1 })
-        .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop phone')
+        .populate('userId', 'teamName teamTag registrationNumber teamLogo erangelDrop rondoDrop miramarDrop sanhokDrop vikendiDrop phone')
+        .populate('teamId', 'teamName teamLogo number drops dropLocations')
         .lean();
 
-        const bookedTeams = bookings.map(b => {
-            const u = b.userId;
-            const bDrops = b.dropLocations || {};
-            const erangelDrop = (u?.erangelDrop && u.erangelDrop.trim()) || (bDrops.erangel && bDrops.erangel.trim()) || (bDrops.erangle && bDrops.erangle.trim()) || '';
-            const rondoDrop = (u?.rondoDrop && u.rondoDrop.trim()) || (bDrops.rondo && bDrops.rondo.trim()) || '';
-            const miramarDrop = (u?.miramarDrop && u.miramarDrop.trim()) || (bDrops.miramar && bDrops.miramar.trim()) || '';
-            const sanhokDrop = (bDrops.sanhok && bDrops.sanhok.trim()) || '';
-            const vikendiDrop = (bDrops.vikendi && bDrops.vikendi.trim()) || '';
-
-            return {
-                bookingId: b._id,
-                userId: u?._id,
-                teamId: b.teamId || null,
-                teamName: b.teamName || u?.teamName || (u?.phone ? `Team ${u.phone.slice(-4)}` : 'Unknown Team'),
-                teamTag: u?.teamTag || '',
-                teamLogo: b.teamLogo || u?.teamLogo || '',
-                registrationNumber: u?.registrationNumber || '',
-                paymentStatus: b.paymentStatus,
-                erangelDrop,
-                rondoDrop,
-                miramarDrop,
-                dropLocations: {
-                    ...bDrops,
-                    erangel: erangelDrop,
-                    rondo: rondoDrop,
-                    miramar: miramarDrop,
-                    sanhok: sanhokDrop,
-                    vikendi: vikendiDrop,
-                },
-            };
-        });
+        const bookedTeams = bookings.map(b => buildBookedTeamEntry(b, false));
 
         const obj = slot.toObject();
         obj.hasHeroImage = Boolean(obj.heroImage);
@@ -627,12 +594,13 @@ router.post('/:id/teams', protect, async (req, res) => {
             return res.status(400).json({ message: `Slot is full (maximum ${maxTeams} teams reached)` });
         }
 
-        const initialDrops = {
-            erangel: (dropLocations?.erangel || user.erangelDrop || '').trim(),
-            miramar: (dropLocations?.miramar || user.miramarDrop || '').trim(),
-            rondo: (dropLocations?.rondo || user.rondoDrop || '').trim(),
-            ...(dropLocations || {})
-        };
+        const initialDrops = normalizeDropLocations(
+            {
+                ...(teamDoc?.dropLocations || {}),
+                ...(dropLocations || {}),
+            },
+            user
+        );
 
         const booking = await Booking.create({
             userId: user._id,
@@ -649,31 +617,16 @@ router.post('/:id/teams', protect, async (req, res) => {
             dropLocations: initialDrops
         });
 
-        // Sync initial dropDetails for this team if slot has scheduleMatches
-        if (Array.isArray(slot.scheduleMatches) && slot.scheduleMatches.length > 0) {
-            if (!Array.isArray(slot.dropDetails)) slot.dropDetails = [];
-            slot.scheduleMatches.forEach(m => {
-                const mapKey = (m.map || 'ERANGEL').toLowerCase();
-                const dropLoc = initialDrops[mapKey] || '';
-                if (dropLoc) {
-                    const exists = slot.dropDetails.some(
-                        d => Number(d.matchNumber) === Number(m.matchNumber) && String(d.teamId) === String(user._id)
-                    );
-                    if (!exists) {
-                        slot.dropDetails.push({
-                            matchNumber: m.matchNumber,
-                            matchLabel: m.label || `MATCH ${m.matchNumber}`,
-                            map: m.map || 'ERANGEL',
-                            teamId: user._id,
-                            teamName: resolvedTeamName,
-                            teamTag: user.teamTag || '',
-                            teamLogo: resolvedTeamLogo,
-                            registrationNumber: user.registrationNumber || '',
-                            dropLocation: dropLoc
-                        });
-                    }
-                }
-            });
+        // Sync dropDetails for this team according to slot matches and team map drops
+        if (applyTeamDropsToSlotDoc(slot, {
+            userId: user._id,
+            teamId: teamDoc?._id || null,
+            teamName: resolvedTeamName,
+            teamTag: user.teamTag || '',
+            teamLogo: resolvedTeamLogo,
+            registrationNumber: user.registrationNumber || '',
+            dropLocations: initialDrops,
+        })) {
             await slot.save();
         }
 
@@ -983,25 +936,28 @@ router.put('/:slotId/my-drop', userProtect, async(req, res) => {
             return res.status(404).json({ message: 'No active booking found for this slot. Please book the slot first.' });
         }
 
-        const currentDrops = booking.dropLocations || {};
+        const currentDrops = { ...(booking.dropLocations || {}) };
         const userUpdate = {};
+        const assignMapKey = (rawKey, val) => {
+            const cleanVal = String(val || '').trim();
+            const cleanKey = String(rawKey || '').toLowerCase().trim();
+            const canonicalKey = cleanKey === 'erangle' ? 'erangel' : cleanKey;
+            currentDrops[canonicalKey] = cleanVal;
+            if (canonicalKey === 'erangel') userUpdate.erangelDrop = cleanVal;
+            if (canonicalKey === 'rondo') userUpdate.rondoDrop = cleanVal;
+            if (canonicalKey === 'miramar') userUpdate.miramarDrop = cleanVal;
+            if (canonicalKey === 'sanhok') userUpdate.sanhokDrop = cleanVal;
+            if (canonicalKey === 'vikendi') userUpdate.vikendiDrop = cleanVal;
+        };
+
         if (dropLocations && typeof dropLocations === 'object') {
             for (const [key, val] of Object.entries(dropLocations)) {
                 if (typeof val === 'string') {
-                    const cleanKey = key.toLowerCase().trim();
-                    currentDrops[cleanKey] = val.trim();
-                    if (cleanKey === 'erangel' || cleanKey === 'erangle') userUpdate.erangelDrop = val.trim();
-                    if (cleanKey === 'rondo') userUpdate.rondoDrop = val.trim();
-                    if (cleanKey === 'miramar') userUpdate.miramarDrop = val.trim();
+                    assignMapKey(key, val);
                 }
             }
         } else if (mapName && typeof dropLocation === 'string') {
-            const key = mapName.toLowerCase().trim();
-            currentDrops[key] = dropLocation.trim();
-
-            if (key === 'erangel' || key === 'erangle') userUpdate.erangelDrop = dropLocation.trim();
-            if (key === 'rondo') userUpdate.rondoDrop = dropLocation.trim();
-            if (key === 'miramar') userUpdate.miramarDrop = dropLocation.trim();
+            assignMapKey(mapName, dropLocation);
         } else {
             return res.status(400).json({ message: 'mapName and dropLocation are required' });
         }
@@ -1010,9 +966,31 @@ router.put('/:slotId/my-drop', userProtect, async(req, res) => {
             await User.findByIdAndUpdate(userId, { $set: userUpdate });
         }
 
-        booking.dropLocations = currentDrops;
+        const normalizedFinalDrops = normalizeDropLocations(currentDrops);
+        booking.dropLocations = normalizedFinalDrops;
         booking.markModified('dropLocations');
         await booking.save();
+
+        // Sync linked Team record and Slot dropDetails
+        if (booking.teamId) {
+            const teamDoc = await Team.findById(booking.teamId);
+            if (teamDoc) {
+                teamDoc.dropLocations = normalizedFinalDrops;
+                teamDoc.drops = formatDropsSummary(normalizedFinalDrops, teamDoc.drops);
+                await teamDoc.save();
+            }
+        }
+        const slotDoc = await Slot.findById(slotId);
+        if (slotDoc && applyTeamDropsToSlotDoc(slotDoc, {
+            userId,
+            teamId: booking.teamId,
+            teamName: booking.teamName || req.user.teamName,
+            teamLogo: booking.teamLogo || req.user.teamLogo,
+            registrationNumber: req.user.registrationNumber || '',
+            dropLocations: normalizedFinalDrops,
+        })) {
+            await slotDoc.save();
+        }
 
         res.json({
             success: true,

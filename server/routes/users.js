@@ -3,7 +3,9 @@ import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
 import { Team } from '../models/Team.js';
 import { Booking } from '../models/Booking.js';
+import { Slot } from '../models/Slot.js';
 import { userProtect } from '../middleware/auth.js';
+import { formatDropsSummary, applyTeamDropsToSlotDoc } from '../utils/dropUtils.js';
 
 const router = express.Router();
 
@@ -207,7 +209,7 @@ router.get('/me', userProtect, async (req, res) => {
 
 // PUT /api/users/profile — Update team details and drops
 router.put('/profile', userProtect, async (req, res) => {
-  const { name, teamName, teamLogo, whatsappNumber, erangelDrop, rondoDrop, miramarDrop } = req.body;
+  const { name, teamName, teamLogo, whatsappNumber, erangelDrop, rondoDrop, miramarDrop, sanhokDrop, vikendiDrop } = req.body;
 
   try {
     const updateData = {};
@@ -268,28 +270,75 @@ router.put('/profile', userProtect, async (req, res) => {
     if (erangelDrop !== undefined) updateData.erangelDrop = String(erangelDrop || '').trim();
     if (rondoDrop !== undefined) updateData.rondoDrop = String(rondoDrop || '').trim();
     if (miramarDrop !== undefined) updateData.miramarDrop = String(miramarDrop || '').trim();
-
-    // Also sync the drop locations across user's active/upcoming bookings so the drop list immediately updates
-    if (erangelDrop !== undefined || rondoDrop !== undefined || miramarDrop !== undefined) {
-      const dropUpdate = {};
-      if (erangelDrop !== undefined) dropUpdate['dropLocations.erangel'] = String(erangelDrop || '').trim();
-      if (rondoDrop !== undefined) dropUpdate['dropLocations.rondo'] = String(rondoDrop || '').trim();
-      if (miramarDrop !== undefined) dropUpdate['dropLocations.miramar'] = String(miramarDrop || '').trim();
-      try {
-        await Booking.updateMany(
-          { userId: req.user._id },
-          { $set: dropUpdate }
-        );
-      } catch (err) {
-        console.warn('[Profile Update] Failed to sync bookings drops:', err.message);
-      }
-    }
+    if (sanhokDrop !== undefined) updateData.sanhokDrop = String(sanhokDrop || '').trim();
+    if (vikendiDrop !== undefined) updateData.vikendiDrop = String(vikendiDrop || '').trim();
 
     const updatedUser = await User.findByIdAndUpdate(
       req.user._id,
       { $set: updateData },
       { new: true }
     ).select('-password');
+
+    // Sync the drop locations across user's primary Team, bookings & active Slot dropDetails
+    const hasDropUpdate =
+      erangelDrop !== undefined ||
+      rondoDrop !== undefined ||
+      miramarDrop !== undefined ||
+      sanhokDrop !== undefined ||
+      vikendiDrop !== undefined;
+
+    if (hasDropUpdate && updatedUser) {
+      const mergedDrops = {
+        erangel: updatedUser.erangelDrop || '',
+        miramar: updatedUser.miramarDrop || '',
+        rondo: updatedUser.rondoDrop || '',
+        sanhok: updatedUser.sanhokDrop || '',
+        vikendi: updatedUser.vikendiDrop || '',
+      };
+
+      try {
+        const dropUpdate = {
+          'dropLocations.erangel': mergedDrops.erangel,
+          'dropLocations.miramar': mergedDrops.miramar,
+          'dropLocations.rondo': mergedDrops.rondo,
+          'dropLocations.sanhok': mergedDrops.sanhok,
+          'dropLocations.vikendi': mergedDrops.vikendi,
+        };
+        await Booking.updateMany({ userId: req.user._id }, { $set: dropUpdate });
+
+        // Sync primary team record if user has one
+        const userTeams = await Team.find({ userId: req.user._id }).sort({ createdAt: 1 });
+        if (userTeams.length > 0) {
+          const primaryTeam =
+            userTeams.find((t) => t.teamName === updatedUser.teamName) || userTeams[0];
+          primaryTeam.dropLocations = mergedDrops;
+          primaryTeam.drops = formatDropsSummary(mergedDrops, primaryTeam.drops);
+          await primaryTeam.save();
+        }
+
+        // Sync active paid bookings into Slot.dropDetails
+        const paidSlotBookings = await Booking.find({
+          userId: req.user._id,
+          slotId: { $exists: true },
+          paymentStatus: 'paid',
+        });
+        for (const bk of paidSlotBookings) {
+          const slotDoc = await Slot.findById(bk.slotId);
+          if (slotDoc && applyTeamDropsToSlotDoc(slotDoc, {
+            userId: req.user._id,
+            teamId: bk.teamId,
+            teamName: bk.teamName || updatedUser.teamName,
+            teamLogo: bk.teamLogo || updatedUser.teamLogo,
+            registrationNumber: updatedUser.registrationNumber || '',
+            dropLocations: mergedDrops,
+          })) {
+            await slotDoc.save();
+          }
+        }
+      } catch (err) {
+        console.warn('[Profile Update] Failed to sync bookings/slot drops:', err.message);
+      }
+    }
 
     res.json({
       message: 'Profile details saved successfully!',

@@ -26,6 +26,13 @@ const teamSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  dropLocations: {
+    erangel: { type: String, default: '', trim: true },
+    miramar: { type: String, default: '', trim: true },
+    rondo: { type: String, default: '', trim: true },
+    sanhok: { type: String, default: '', trim: true },
+    vikendi: { type: String, default: '', trim: true },
+  },
   teamTag: {
     type: String,
     default: '',
